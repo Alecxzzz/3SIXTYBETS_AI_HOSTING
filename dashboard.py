@@ -2476,6 +2476,16 @@ def generar_picks_dia(max_partidos: int = 120, forzar: bool = False,
     resto de deportes sigue la regla de no repetir mercado en la jornada.
     Analiza a cualquier hora (incluye partidos de hoy y de manana).
     """
+    # MySQL en solo lectura (Aiven en mantenimiento/failover o disco lleno):
+    # ninguna escritura va a funcionar. Se avisa al instante en vez de recorrer
+    # 140 partidos durante media hora para acabar sin guardar ni un pick.
+    if db.puede_escribir() is False:
+        raise RuntimeError(
+            "La base de datos esta en SOLO LECTURA: no se puede guardar ningun "
+            "pick. Revisa el servicio MySQL (Aiven): mantenimiento, failover o "
+            "disco lleno."
+        )
+
     partidos = _partidos_hoy()
     generados = 0
     omitidos = 0

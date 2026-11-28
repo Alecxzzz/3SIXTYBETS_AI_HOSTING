@@ -159,6 +159,14 @@ def _log_error_mysql(error):
         print("MySQL error:", error, flush=True)
 
 
+# Errores que NO se arreglan reintentando: el servidor esta en solo lectura,
+# falta un permiso/tabla/columna o la consulta esta mal. Reintentarlos 5 veces
+# con 3 s de espera convertia cada escritura en ~50 s: un ciclo de generacion de
+# 140 partidos (con varias escrituras por partido) se quedaba media hora
+# "Generando..." para acabar sin guardar nada.
+_ERRORES_SIN_REINTENTO = {1044, 1045, 1054, 1064, 1142, 1143, 1146, 1290}
+
+
 def run_query(query, params=None, fetchone=False):
     for _ in range(5):
         conn = None
@@ -188,6 +196,9 @@ def run_query(query, params=None, fetchone=False):
             except Exception:
                 pass
             conn = None  # ya cerrada: no vuelve al pool
+            if getattr(error, "args", [None])[0] in _ERRORES_SIN_REINTENTO:
+                # Error permanente: reintentar solo hace esperar al que llama.
+                return None
             time.sleep(3)
         finally:
             try:
@@ -878,6 +889,23 @@ def ensure_admin_user():
 
 def get_user_by_username(username):
     return run_query("select * from users where username = %s", (username,), fetchone=True)
+
+
+def puede_escribir():
+    """True/False segun si el servidor MySQL acepta escrituras.
+
+    Aiven pone el servicio en solo lectura durante mantenimiento/failover (o
+    con el disco lleno). En ese estado NO funciona ninguna escritura: no se
+    guardan picks y tampoco se puede crear la sesion al iniciar sesion (el
+    login devuelve un token que no existe y todo responde 401). `@@read_only`
+    se lee siempre, asi que permite avisar en vez de fallar en silencio.
+
+    Devuelve None si no se pudo comprobar (no se debe bloquear por eso).
+    """
+    fila = run_query("select @@read_only as ro", fetchone=True)
+    if not fila:
+        return None
+    return not bool(fila.get("ro"))
 
 
 def health_status():

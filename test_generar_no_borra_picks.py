@@ -37,6 +37,7 @@ class GenerarNoBorraPicksTest(unittest.TestCase):
         with mock.patch.object(dashboard, "_partidos_hoy", return_value=[dict(PARTIDO)]), \
                 mock.patch.object(dashboard, "refrescar_ligas_flojas", return_value=None), \
                 mock.patch.object(dashboard, "liga_floja", return_value=False), \
+                mock.patch("db.puede_escribir", return_value=True), \
                 mock.patch("db.descartes_recientes", return_value=descartes), \
                 mock.patch("db.limpiar_descartes", return_value=True), \
                 mock.patch("db.list_picks_hoy", return_value=[]), \
@@ -81,6 +82,7 @@ class GenerarNoBorraPicksTest(unittest.TestCase):
                 mock.patch.object(dashboard, "_motivo_rechazo_pick", return_value=None), \
                 mock.patch.object(dashboard, "_cuota_real_pick", return_value=None), \
                 mock.patch.object(dashboard, "_es_golden", return_value=False), \
+                mock.patch("db.puede_escribir", return_value=True), \
                 mock.patch.object(dashboard, "_preguntar_ia") as ia, \
                 mock.patch("cuotas_doradobet.mercados_reales", return_value=[]), \
                 mock.patch("db.descartes_recientes", return_value={}), \
@@ -92,6 +94,38 @@ class GenerarNoBorraPicksTest(unittest.TestCase):
 
         ia.assert_not_called()
         self.assertEqual(res["generados"], 1)
+
+
+class BaseDatosSoloLecturaTest(unittest.TestCase):
+    """MySQL en solo lectura: avisar al instante, sin recorrer 140 partidos.
+
+    Aiven pasa el servicio a solo lectura en mantenimiento/failover (o con el
+    disco lleno). Antes la generacion recorria todo el lote y cada escritura
+    reintentaba 5 veces (~50 s): media hora "Generando..." para no guardar
+    nada.
+    """
+
+    def test_falla_rapido_si_la_bd_es_solo_lectura(self):
+        with mock.patch.object(dashboard, "_partidos_hoy") as partidos, \
+                mock.patch("db.puede_escribir", return_value=False):
+            with self.assertRaises(RuntimeError) as ctx:
+                dashboard.generar_picks_dia(max_partidos=5, forzar=True)
+
+        partidos.assert_not_called()
+        self.assertIn("SOLO LECTURA", str(ctx.exception))
+
+    def test_si_no_se_puede_comprobar_no_bloquea(self):
+        """puede_escribir() devuelve None cuando no pudo consultar: NO bloquea."""
+        with mock.patch.object(dashboard, "_partidos_hoy", return_value=[]), \
+                mock.patch.object(dashboard, "refrescar_ligas_flojas", return_value=None), \
+                mock.patch("db.puede_escribir", return_value=None), \
+                mock.patch("db.descartes_recientes", return_value={}), \
+                mock.patch("db.limpiar_descartes", return_value=True), \
+                mock.patch("db.list_picks_hoy", return_value=[]), \
+                mock.patch("db.eventos_con_pick", return_value=set()):
+            res = dashboard.generar_picks_dia(max_partidos=5)
+
+        self.assertEqual(res["generados"], 0)
 
 
 class FormaBarataTest(unittest.TestCase):
