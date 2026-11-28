@@ -19,6 +19,7 @@ import sports
 import fotmob
 import transcoder
 import dashboard
+import trabajos
 import ipaddress
 import socket
 import threading
@@ -1910,21 +1911,30 @@ def analisis_un_pick(data: AnalisisIn, user=Depends(get_admin)):
 
 @app.post("/analisis/pendientes")
 def analisis_pendientes(data: AnalisisIn, user=Depends(get_admin)):
-    """Analiza los picks PENDIENTES y devuelve el veredicto del modelo."""
+    """Analiza los picks PENDIENTES y devuelve el veredicto del modelo.
+
+    Corre como TRABAJO en segundo plano: con 25 picks la respuesta tarda
+    minutos y Railway corta la conexion sin bytes (~5 min), asi que el panel
+    solo veia "Failed to fetch" aunque el analisis siguiera vivo.
+    """
     if not _analista_ok:
         raise HTTPException(503, "El analista no esta disponible.")
 
     limite = max(1, min(int(data.limite or 25), 60))
     sport = (data.sport or "").strip().lower()
-    if sport:
-        # Solo el deporte pedido y los mas recientes: el modelo es de goles y
-        # los pendientes mas viejos suelen ser de otros deportes.
-        picks = db.list_picks_pendientes_sport(sport, limite=limite) or []
-    else:
-        picks = db.list_picks_pendientes() or []
 
-    return analista.analizar_lote(picks, con_llm=bool(data.con_llm),
-                                  limite=limite)
+    def _trabajo():
+        if sport:
+            # Solo el deporte pedido y los mas recientes: el modelo es de goles
+            # y los pendientes mas viejos suelen ser de otros deportes.
+            picks = db.list_picks_pendientes_sport(sport, limite=limite) or []
+        else:
+            picks = db.list_picks_pendientes() or []
+
+        return analista.analizar_lote(picks, con_llm=bool(data.con_llm),
+                                      limite=limite)
+
+    return trabajos.lanzar("analizar", _trabajo)
 
 # ---- Endpoints ----
 
@@ -2585,11 +2595,32 @@ def dashboard_generate(max_partidos: int = 120, forzar: bool = False,
                        user=Depends(get_admin)):
     """Fuerza la generacion de picks ahora (admin).
 
-    max_partidos acota el lote para que la peticion HTTP no muera por
-    timeout: los partidos de las 5 mejores ligas de Europa van SIEMPRE
-    primero, asi un lote corto cubre las grandes ligas antes.
+    max_partidos acota el lote: los partidos de las 5 mejores ligas de Europa
+    van SIEMPRE primero, asi un lote corto cubre las grandes ligas antes.
+
+    Corre como TRABAJO en segundo plano (ver trabajos.py). Con 120 partidos la
+    generacion tarda mas de 5 minutos y Railway cortaba la conexion por no
+    enviar bytes: el panel mostraba "Failed to fetch" y el usuario creia que
+    el boton estaba roto, aunque los picks se estuvieran generando.
     """
-    return dashboard.generar_picks_dia(max_partidos=max_partidos, forzar=forzar)
+    return trabajos.lanzar(
+        "generar",
+        lambda: dashboard.generar_picks_dia(max_partidos=max_partidos,
+                                           forzar=forzar),
+    )
+
+
+@app.get("/admin/trabajos/{trabajo_id}")
+def admin_trabajo(trabajo_id: str, user=Depends(get_admin)):
+    """Estado de un trabajo largo del panel admin (generar/analizar/resolver).
+
+    El frontend lo consulta cada pocos segundos: asi una accion de minutos no
+    depende de mantener viva una sola conexion HTTP.
+    """
+    trabajo = trabajos.obtener(trabajo_id)
+    if not trabajo:
+        raise HTTPException(404, "Trabajo no encontrado (o ya purgado).")
+    return trabajo
 
 
 @app.post("/dashboard/resolve")

@@ -9,6 +9,7 @@ import hashlib
 
 from data_engine.buscador import buscar_completo, contexto_para_ia
 from data_engine.rules import resolver_mercado
+import trabajos
 
 router = APIRouter(tags=["data-engine"])
 
@@ -108,8 +109,29 @@ def search_match(q: MatchQuery):
 
 
 @router.post("/resolve/picks")
+def resolve_picks_job(limite: int = 60, solo_hoy: bool = False,
+                      anular_no_resolubles: bool = False,
+                      purgar_vencidos: bool = True, admin=Depends(_admin)):
+    """Verifica y resuelve los picks en segundo plano (ver trabajos.py).
+
+    Recorrer los pendientes contra ESPN/FotMob tarda minutos: con la peticion
+    abierta, Railway la corta por falta de bytes y el panel solo veia
+    "Failed to fetch", aunque la resolucion siguiera corriendo.
+    """
+    return trabajos.lanzar(
+        "resolver",
+        lambda: resolve_picks(
+            limite=limite,
+            solo_hoy=solo_hoy,
+            anular_no_resolubles=anular_no_resolubles,
+            purgar_vencidos=purgar_vencidos,
+            admin=admin,
+        ),
+    )
+
+
 def resolve_picks(limite: int = 60, solo_hoy: bool = False, anular_no_resolubles: bool = False,
-                  purgar_vencidos: bool = True, admin=Depends(_admin)):
+                  purgar_vencidos: bool = True, admin=None):
     """
     Resuelve los picks PENDIENTE de la tabla ai_picks con el motor de datos reales.
     anular_no_resolubles=true marca ANULADO los que no se pueden verificar.
