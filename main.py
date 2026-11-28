@@ -5338,6 +5338,15 @@ FREE_ESPN_STREAM_URL = "https://tinyurl.com/SaSha-48/30063/index.m3u8"  # ESPN D
 #                                       IP y la fuente responde 403)
 FREE_ESPN_EVENTOS = [
     {
+        # LaLiga: Real Madrid vs Alavés (2026-11-28 20:00Z, en juego).
+        # OJO: ESPN lo publica como "Real Madrid vs Alavés" (Madrid local).
+        "match": ("real madrid", "alaves"),
+        "league": "esp.1",
+        "opciones": [
+            {"label": "STREAM 1", "url": "https://gooz.aapmains.net/new-stream-embed/61298", "embed": True},
+        ],
+    },
+    {
         # CONMEBOL Libertadores: FINAL 2026, Palmeiras vs Estudiantes
         # (2026-11-28 20:00Z = 17:00 UTC-3), Estadio Centenario, Montevideo.
         # OJO: ESPN lo publica como "Estudiantes de La Plata at Palmeiras".
