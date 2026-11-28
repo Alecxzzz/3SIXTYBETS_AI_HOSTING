@@ -94,5 +94,39 @@ class GenerarNoBorraPicksTest(unittest.TestCase):
         self.assertEqual(res["generados"], 1)
 
 
+class FormaBarataTest(unittest.TestCase):
+    """La forma reciente se pide BARATA: no el detalle completo de ESPN.
+
+    get_game_detail completa H2H con 14 temporadas por equipo y tarda ~20 s
+    por partido; con ~140 partidos la generacion pasaba de 20 minutos y el
+    panel admin se quedaba en "Generando..." sin ver nunca el resultado.
+    """
+
+    def test_ultimos5_no_pide_el_detalle_completo(self):
+        equipos = [
+            {
+                "name": "Feyenoord Rotterdam",
+                "recent_games": [
+                    {
+                        "id": "x1",
+                        "away": {"name": "Feyenoord Rotterdam", "score": "2"},
+                        "home": {"name": "Otro", "score": "1"},
+                    }
+                ],
+            },
+            {"name": "Real Betis", "recent_games": []},
+        ]
+        with mock.patch("sports.get_recent_form", return_value=equipos) as ligero, \
+                mock.patch("sports.get_game_detail") as completo:
+            res = dashboard._ultimos5(
+                "soccer", "ev-1", "Feyenoord Rotterdam", "Real Betis", "eng.1"
+            )
+
+        completo.assert_not_called()
+        ligero.assert_called_once()
+        self.assertEqual(res["home"], ["G 2-1 vs Otro"])
+        self.assertEqual(res["away"], [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

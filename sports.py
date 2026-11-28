@@ -801,6 +801,90 @@ def get_team_history_events(sport: str, league: str | None, team_id,
     return eventos
 
 
+def get_recent_form(sport: str, event_id: str, league_code: str | None = None,
+                    limite: int = 5) -> list:
+    """Equipos del partido con sus ultimos `limite` resultados (ruta BARATA).
+
+    get_game_detail() completa el historial con 14 temporadas de calendario
+    (H2H) y los promedios NBA: ~20 s POR PARTIDO. Al generar picks se recorren
+    ~140 partidos, asi que esos 20 s eran ~45 minutos y el panel admin se
+    quedaba en "Generando..." sin terminar nunca. La generacion solo necesita
+    la forma reciente, y aqui basta UNA temporada por equipo.
+
+    Devuelve [{id, name, homeAway, recent_games}] para los dos equipos.
+    """
+    if sport not in SPORTS:
+        raise ValueError(f"Deporte no soportado: {sport}")
+
+    cache_key = f"forma:{sport}:{event_id}:{league_code or ''}:{limite}"
+    cached = _cache_get(cache_key, ttl=DETAIL_CACHE_TTL_SECONDS)
+    if cached is not None:
+        return cached
+
+    path, _label = SPORTS[sport]
+    if sport == "soccer" and not league_code:
+        for g in (get_sport_games(sport) or {}).get("games", []):
+            if str(g.get("id")) == str(event_id):
+                league_code = g.get("league_code")
+                break
+
+    url = (
+        f"{ESPN_BASE}/{path}/{league_code}/summary?event={event_id}"
+        if league_code
+        else f"{ESPN_BASE}/{path}/summary?event={event_id}"
+    )
+    data = _fetch_json(url)
+    comps = (data.get("header") or {}).get("competitions") or [{}]
+    comp = comps[0] if comps else {}
+
+    equipos = []
+    for competitor in comp.get("competitors") or []:
+        team = competitor.get("team") or {}
+        equipos.append({
+            "id": team.get("id"),
+            "name": team.get("displayName", "?"),
+            "homeAway": competitor.get("homeAway"),
+        })
+
+    def _historial(equipo):
+        """Ultimos resultados del equipo: UNA peticion (temporada en curso).
+
+        get_team_history_events(seasons=1) pide DOS temporadas por equipo
+        (anio y anio+1); en futbol la mitad de esas peticiones vuelve vacia.
+        Solo se pide la temporada anterior si la actual no alcanza.
+        """
+        try:
+            actual = get_team_schedule_events(sport, league_code, equipo["id"])
+        except Exception:
+            return []
+        if len(actual) > limite:
+            return _recent_from_events(actual)
+        try:
+            previa = get_team_schedule_events(
+                sport, league_code, equipo["id"],
+                season=datetime.now(timezone.utc).year - 1,
+            )
+        except Exception:
+            previa = []
+        juntos = sorted(
+            list(actual) + list(previa), key=lambda e: e.get("date") or ""
+        )
+        return _recent_from_events(juntos)
+
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        historiales = list(ex.map(_historial, equipos))
+
+    for equipo, historial in zip(equipos, historiales):
+        equipo["recent_games"] = [
+            g for g in historial if str(g.get("id")) != str(event_id)
+        ][-limite:]
+
+    _cache_set(cache_key, equipos)
+    return equipos
+
+
 def _h2h_calendario(sport: str, league: str | None, team_ids: list) -> list:
     """Cruces entre dos equipos segun el calendario de la temporada."""
     ids = [str(t) for t in team_ids if t]

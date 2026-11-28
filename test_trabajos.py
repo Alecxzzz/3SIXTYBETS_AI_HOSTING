@@ -75,6 +75,31 @@ class TestTrabajos(unittest.TestCase):
         seguir.set()
         self.assertEqual(_esperar(primero["id"])["estado"], "ok")
 
+    def test_el_progreso_se_ve_mientras_corre(self):
+        """El panel muestra el avance (partidos hechos) sin esperar al final."""
+        empezado = threading.Event()
+        seguir = threading.Event()
+
+        def _trabajo(avisar):
+            avisar(hecho=1, total=4, fase="datos")
+            avisar(hecho=2, total=4, fase="datos")
+            empezado.set()
+            seguir.wait(5)
+            return {"generados": 1}
+
+        t = trabajos.lanzar("prueba-progreso", _trabajo, con_progreso=True)
+
+        self.assertTrue(empezado.wait(5))
+        progreso = trabajos.obtener(t["id"])["progreso"]
+        self.assertEqual(progreso["hecho"], 2)
+        self.assertEqual(progreso["total"], 4)
+        self.assertEqual(progreso["fase"], "datos")
+
+        seguir.set()
+        fin = _esperar(t["id"])
+        self.assertEqual(fin["estado"], "ok")
+        self.assertEqual(fin["resultado"], {"generados": 1})
+
     def test_trabajo_desconocido(self):
         self.assertIsNone(trabajos.obtener("no-existe"))
 

@@ -26,8 +26,13 @@ _trabajos: dict[str, dict] = {}
 _en_curso: dict[str, str] = {}  # nombre de la accion -> id del trabajo vivo
 
 
-def lanzar(nombre: str, fn) -> dict:
-    """Arranca `fn` en un hilo y devuelve el estado publico del trabajo."""
+def lanzar(nombre: str, fn, con_progreso: bool = False) -> dict:
+    """Arranca `fn` en un hilo y devuelve el estado publico del trabajo.
+
+    Con `con_progreso=True`, `fn` recibe un avisador: `fn(avisar)` y llama
+    `avisar(hecho=3, total=140, fase="datos")`. Asi el panel ve que el trabajo
+    avanza en vez de una pantalla congelada durante minutos.
+    """
     with _lock:
         actual = _en_curso.get(nombre)
         if actual:
@@ -51,7 +56,7 @@ def lanzar(nombre: str, fn) -> dict:
         _podar()
 
     threading.Thread(
-        target=_ejecutar, args=(tid, nombre, fn), daemon=True,
+        target=_ejecutar, args=(tid, nombre, fn, con_progreso), daemon=True,
         name=f"admin-{nombre}",
     ).start()
     return _publico(trabajo)
@@ -64,9 +69,12 @@ def obtener(tid: str):
         return _publico(trabajo) if trabajo else None
 
 
-def _ejecutar(tid: str, nombre: str, fn) -> None:
+def _ejecutar(tid: str, nombre: str, fn, con_progreso: bool = False) -> None:
     try:
-        resultado = fn()
+        if con_progreso:
+            resultado = fn(lambda **datos: _progreso(tid, **datos))
+        else:
+            resultado = fn()
         estado, error = "ok", None
     except Exception as exc:  # noqa: BLE001 - se informa al panel
         resultado = None
@@ -84,6 +92,15 @@ def _ejecutar(tid: str, nombre: str, fn) -> None:
             })
         if _en_curso.get(nombre) == tid:
             _en_curso.pop(nombre, None)
+
+
+def _progreso(tid: str, **datos) -> None:
+    """Guarda el avance que reporta el trabajo (ultimo valor gana)."""
+    with _lock:
+        trabajo = _trabajos.get(tid)
+        if not trabajo:
+            return
+        trabajo["progreso"] = {**(trabajo.get("progreso") or {}), **datos}
 
 
 def _podar() -> None:
@@ -106,6 +123,7 @@ def _publico(trabajo: dict) -> dict:
         "nombre": trabajo["nombre"],
         "estado": trabajo["estado"],
         "segundos": round(fin - trabajo["inicio"], 1),
+        "progreso": trabajo.get("progreso"),
         "resultado": trabajo["resultado"],
         "error": trabajo["error"],
     }

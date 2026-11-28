@@ -2274,11 +2274,21 @@ def _market_norm(market: str) -> str:
     return re.sub(r"[^a-z0-9]", "", (market or "").lower())
 
 
-def _ultimos5(sport: str, event_id: str, home_name: str, away_name: str) -> dict:
+# Deportes donde el historial por equipo existe y se puede pedir barato.
+_DEPORTES_CON_FORMA = ("soccer", "nba", "mlb", "nfl")
+
+
+def _ultimos5(sport: str, event_id: str, home_name: str, away_name: str,
+              league: str | None = None) -> dict:
     """Ultimos 5 partidos reales (ESPN) de cada equipo del evento.
 
     Devuelve {"away": ["G 2-1 vs X", ...], "home": [...]} con resultado
     (G ganÃ³, P perdiÃ³, E empate), marcador y rival.
+
+    Usa sports.get_recent_form (una temporada por equipo) y NO
+    sports.get_game_detail, que completa H2H con 14 temporadas y tarda ~20 s
+    por partido: con ~140 partidos eso eran ~45 minutos y el panel admin se
+    quedaba en "Generando..." para siempre.
     """
     import sports
 
@@ -2298,14 +2308,19 @@ def _ultimos5(sport: str, event_id: str, home_name: str, away_name: str) -> dict
         return f"{res} {mi_s:g}-{ri_s:g} vs {rival}"
 
     salida = {"home": [], "away": []}
+    if sport not in _DEPORTES_CON_FORMA:
+        # Tenis/MMA: el resumen no trae calendario por equipo. Se devuelve
+        # vacio en vez de gastar ~20 s por partido en un detalle que tampoco
+        # trae los ultimos partidos.
+        return salida
     try:
-        detail = sports.get_game_detail(sport, event_id)
+        equipos = sports.get_recent_form(sport, event_id, league, limite=5) or []
     except Exception:
         return salida
 
     for lado, nombre in (("home", home_name), ("away", away_name)):
         equipo = next(
-            (t for t in detail.get("teams", []) if t.get("name") == nombre), None
+            (t for t in equipos if t.get("name") == nombre), None
         )
         if not equipo:
             continue
@@ -2377,11 +2392,84 @@ def _doble_verificar_pick(p: dict, market: str, selection: str, label: str) -> i
     return ok
 
 
-def generar_picks_dia(max_partidos: int = 120, forzar: bool = False) -> dict:
+def _avisar(al_avanzar, **datos) -> None:
+    """Informa del avance al registro de trabajos (nunca rompe la generacion)."""
+    if not al_avanzar:
+        return
+    try:
+        al_avanzar(**datos)
+    except Exception:
+        pass
+
+
+# Cuantas peticiones de red se piden a la vez al preparar un lote.
+HILOS_PREFETCH = max(1, int(os.getenv("DASHBOARD_PREFETCH_HILOS", "4")))
+
+
+def _preparar_red_partidos(partidos, descartes, con_pick, forzar, al_avanzar=None):
+    """Trae en PARALELO la parte de RED de cada partido.
+
+    `_ultimos5` (ESPN) y los mercados del bookmaker son peticiones de red de
+    ~2-4 s por partido. En serie, 140 partidos son mas de 20 minutos y el panel
+    admin se quedaba en "Generando..." sin ver nunca el resultado; en paralelo
+    bajan a un par de minutos. Devuelve {event_id: recientes} y
+    {event_id: mercados_reales}.
+    """
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    pendientes = []
+    for p in partidos:
+        if p["event_id"] in con_pick and not forzar:
+            continue
+        if p["event_id"] in descartes:
+            continue
+        if liga_floja(p.get("league")):
+            continue
+        pendientes.append(p)
+
+    recientes, mercados = {}, {}
+    if not pendientes:
+        return recientes, mercados
+
+    def _uno(p):
+        forma = _ultimos5(p["sport"], p["event_id"], p["home_name"],
+                          p["away_name"], p.get("league"))
+        try:
+            from cuotas_doradobet import mercados_reales as _mr
+
+            reales = _mr(
+                p["sport"], p["home_name"], p["away_name"], p["date"],
+                ODDS_MINIMA, ODDS_MAXIMA,
+            )
+        except Exception:
+            reales = []
+        return p["event_id"], forma, reales
+
+    total = len(pendientes)
+    hechos = 0
+    with ThreadPoolExecutor(max_workers=HILOS_PREFETCH) as ex:
+        futuros = [ex.submit(_uno, p) for p in pendientes]
+        for fut in as_completed(futuros):
+            try:
+                event_id, forma, reales = fut.result()
+            except Exception:
+                continue
+            recientes[event_id] = forma
+            mercados[event_id] = reales
+            hechos += 1
+            _avisar(al_avanzar, hecho=hechos, total=total, fase="datos")
+    return recientes, mercados
+
+
+def generar_picks_dia(max_partidos: int = 120, forzar: bool = False,
+                      al_avanzar=None) -> dict:
     """Genera GOLDEN PICKS automaticos (cuota 1.35-1.40, doble verificados).
 
     Cubre minimo MIN_JUEGOS_MANANA (15) juegos de manana: analiza hasta
     max_partidos partidos de la ventana (hoy + manana).
+
+    `al_avanzar(datos)` se llama con el avance (fase datos/picks) para que el
+    panel admin vea que el trabajo sigue vivo.
 
     Idempotente: salta partidos que ya tienen pick guardado hoy.
     FUTBOL: se genera pick para CADA partido disponible (mas volumen), el
@@ -2424,7 +2512,17 @@ def generar_picks_dia(max_partidos: int = 120, forzar: bool = False) -> dict:
 
     con_pick = db.eventos_con_pick()
 
-    for p in partidos[:max_partidos]:
+    # RED EN PARALELO: forma reciente (ESPN) y mercados reales (bookmaker) de
+    # todos los partidos del lote, antes de entrar al bucle. El bucle se queda
+    # con el calculo del motor y la escritura en BD.
+    lote = partidos[:max_partidos]
+    recientes_red, mercados_red = _preparar_red_partidos(
+        lote, descartes, con_pick, forzar, al_avanzar
+    )
+
+    for indice, p in enumerate(lote, 1):
+        _avisar(al_avanzar, hecho=indice - 1, total=len(lote),
+                generados=generados, fase="picks")
         reemplazar = p["event_id"] in con_pick and forzar
         if p["event_id"] in con_pick and not forzar:
             omitidos += 1
@@ -2456,21 +2554,12 @@ def generar_picks_dia(max_partidos: int = 120, forzar: bool = False) -> dict:
         # Ultimos 5 partidos reales de cada equipo (ESPN): dan los chips de
         # forma y el contexto del motor cuantitativo. Ya NO se arma ningun
         # prompt: la generacion no llama a la IA.
-        recientes = _ultimos5(p["sport"], p["event_id"], p["home_name"], p["away_name"])
+        recientes = recientes_red.get(p["event_id"]) or {"home": [], "away": []}
 
         # Mercados REALES del bookmaker para este partido, con su cuota exacta.
         # Son la UNICA fuente del pick (mercado, seleccion y cuota): la
         # generacion ya no consulta ninguna IA.
-        markets_reales = []
-        try:
-            from cuotas_doradobet import mercados_reales as _mr
-
-            markets_reales = _mr(
-                p["sport"], p["home_name"], p["away_name"], p["date"],
-                ODDS_MINIMA, ODDS_MAXIMA,
-            )
-        except Exception:
-            markets_reales = []
+        markets_reales = mercados_red.get(p["event_id"]) or []
 
         # Contexto del MOTOR (ESPN) que acompana al pick: forma V/E/D de los
         # ultimos 5 (G=ganó, P=perdió, E=empate) para los chips de la tarjeta y

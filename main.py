@@ -2605,8 +2605,10 @@ def dashboard_generate(max_partidos: int = 120, forzar: bool = False,
     """
     return trabajos.lanzar(
         "generar",
-        lambda: dashboard.generar_picks_dia(max_partidos=max_partidos,
-                                           forzar=forzar),
+        lambda avisar: dashboard.generar_picks_dia(
+            max_partidos=max_partidos, forzar=forzar, al_avanzar=avisar
+        ),
+        con_progreso=True,
     )
 
 
