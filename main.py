@@ -5347,16 +5347,6 @@ FREE_ESPN_EVENTOS = [
         ],
     },
     {
-        # CONMEBOL Libertadores: FINAL 2026, Palmeiras vs Estudiantes
-        # (2026-11-28 20:00Z = 17:00 UTC-3), Estadio Centenario, Montevideo.
-        # OJO: ESPN lo publica como "Estudiantes de La Plata at Palmeiras".
-        "match": ("palmeiras", "estudiantes"),
-        "league": "conmebol.libertadores",
-        "opciones": [
-            {"label": "BEIN SPORTS USA", "url": "https://bigboss.bemtv.cn/STREAM/1716/playlist.m3u8", "embed": False},
-        ],
-    },
-    {
         # LaLiga: Real Madrid vs Celta Vigo (2026-11-21 20:00Z = 21:00 CET).
         # OJO: ESPN lo publica como "Real Madrid vs Celta Vigo" (Madrid local).
         "match": ("real madrid", "celta"),
