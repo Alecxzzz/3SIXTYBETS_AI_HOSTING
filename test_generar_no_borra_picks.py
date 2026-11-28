@@ -60,6 +60,39 @@ class GenerarNoBorraPicksTest(unittest.TestCase):
 
         purgar.assert_not_called()
 
+    def test_generar_no_llama_a_la_ia(self):
+        """El pick sale del MOTOR: ni un solo token de IA (ni para elegir el
+        mercado ni para re-analizar un rechazo)."""
+        pick = {
+            "market": "Doble oportunidad",
+            "selection": "1X",
+            "titulo": "Feyenoord Rotterdam o empate",
+            "odds": 1.38,
+            "confidence": "ALTA",
+            "rationale": "Elegido por criterio cuantitativo.",
+            "stats": [],
+        }
+        with mock.patch.object(dashboard, "_partidos_hoy", return_value=[dict(PARTIDO)]), \
+                mock.patch.object(dashboard, "refrescar_ligas_flojas", return_value=None), \
+                mock.patch.object(dashboard, "liga_floja", return_value=False), \
+                mock.patch.object(dashboard, "_ultimos5", return_value={"home": [], "away": []}), \
+                mock.patch.object(dashboard, "_pick_motor_mc", return_value=None), \
+                mock.patch.object(dashboard, "_pick_deterministico", return_value=dict(pick)), \
+                mock.patch.object(dashboard, "_motivo_rechazo_pick", return_value=None), \
+                mock.patch.object(dashboard, "_cuota_real_pick", return_value=None), \
+                mock.patch.object(dashboard, "_es_golden", return_value=False), \
+                mock.patch.object(dashboard, "_preguntar_ia") as ia, \
+                mock.patch("cuotas_doradobet.mercados_reales", return_value=[]), \
+                mock.patch("db.descartes_recientes", return_value={}), \
+                mock.patch("db.limpiar_descartes", return_value=True), \
+                mock.patch("db.list_picks_hoy", return_value=[]), \
+                mock.patch("db.eventos_con_pick", return_value=set()), \
+                mock.patch("db.create_ai_pick", return_value={"id": "nuevo-1"}):
+            res = dashboard.generar_picks_dia(max_partidos=5, forzar=True)
+
+        ia.assert_not_called()
+        self.assertEqual(res["generados"], 1)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

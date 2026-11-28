@@ -2449,81 +2449,18 @@ def generar_picks_dia(max_partidos: int = 120, forzar: bool = False) -> dict:
             # Todos los mercados del catalogo de este deporte ya salieron hoy.
             # Antes solo el FUTBOL podia reutilizarlos y el resto abortaba el
             # bucle, dejando el dia con 1-2 picks. Ahora TODOS los deportes
-            # reutilizan: el filtro de no-repetir es una guia para la IA (se
-            # le pasa la lista de usados), no un veto que vacie el dashboard.
+            # reutilizan: el filtro de no-repetir es una preferencia del motor
+            # (evitar_mercados), no un veto que vacie el dashboard.
             disponibles = list(mercados)
 
-        mensaje = (
-            f"Partido: {p['away_name']} (visitante) vs {p['home_name']} (local)\n"
-            f"Deporte: {label}\nFecha/hora: {p['date']}\n"
-        )
-
-        # Cuotas reales: primero odds-api.io; si no hay, ESPN; si no, estima
-        cuotas_texto = _cuotas_reales(p["sport"], p["home_name"], p["away_name"])
-        if cuotas_texto:
-            mensaje += cuotas_texto + "\n"
-        else:
-            cuotas = p.get("odds") or {}
-            if cuotas.get("details") or cuotas.get("over_under"):
-                mensaje += (
-                    "Cuotas del sistema de mercado: "
-                    f"linea={cuotas.get('details') or 'N/A'}, "
-                    f"ML local={cuotas.get('home_odds') or 'N/A'}, "
-                    f"ML visitante={cuotas.get('away_odds') or 'N/A'}, "
-                    f"total de la casa={cuotas.get('over_under') or 'N/A'}. "
-                    "BASATE en estas cuotas reales para calcular valor; la linea que "
-                    "elijas debe respetar los minimos del catalogo.\n"
-                )
-            else:
-                mensaje += (
-                    "No hay cuotas reales disponibles para este partido: estima la "
-                    "cuota y respetando los minimos del catalogo.\n"
-                )
-
-        # Ultimos 5 partidos reales de cada equipo (ESPN) para dar contexto
+        # Ultimos 5 partidos reales de cada equipo (ESPN): dan los chips de
+        # forma y el contexto del motor cuantitativo. Ya NO se arma ningun
+        # prompt: la generacion no llama a la IA.
         recientes = _ultimos5(p["sport"], p["event_id"], p["home_name"], p["away_name"])
-        if recientes.get("away") or recientes.get("home"):
-            mensaje += (
-                f"\nULTIMOS 5 PARTIDOS REALES (ESPN) de {p['away_name']}: "
-                f"{'; '.join(recientes.get('away') or ['sin datos'])}\n"
-                f"ULTIMOS 5 PARTIDOS REALES (ESPN) de {p['home_name']}: "
-                f"{'; '.join(recientes.get('home') or ['sin datos'])}\n"
-                "Analiza esas tendencias y en el campo 'stats' devuelve de 3 a 5 "
-                "datos cortos (una linea cada uno) que sustenten ESTE pick, basados "
-                "UNICAMENTE en esos partidos reales. Ej: 'Gano 4 de sus ultimos 5', "
-                "'Marco en los ultimos 3 partidos', '2 de 3 con BTTS'.\n"
-            )
-
-        # PROMEDIOS REALES local/visitante (corners, tarjetas, faltas, tiros)
-        # por partido. Antes la IA solo recibia "gano 2-1": razonaba sobre
-        # intuicion y por eso los corners salian con 0 de aciertos. Con estos
-        # numeros puede contrastar la linea del mercado contra la proyeccion.
-        if p["sport"] == "soccer":
-            try:
-                from backend.apuestas import fotmob_stats as _fstats
-
-                _ctx = _fstats.contexto_para_ia(p["home_name"], p["away_name"])
-                if _ctx:
-                    mensaje += _ctx
-            except Exception:
-                pass  # sin datos: la IA sigue con lo que tenia
-
-        mensaje += (
-            f"\nElige UN solo mercado del catalogo de {label} (que NO sea uno de estos ya "
-            f"usados hoy: {', '.join(list(mercados_usados)[:15]) or 'ninguno'}). "
-            f"Recuerda: el campo 'market' es para validar contra el catalogo; el campo "
-            f"'titulo' es la apuesta en lenguaje natural (ej: 'Corners de "
-            f"{p['home_name']}: Over 3.5'). Devuelve el JSON del pick."
-            f"\nIMPORTANTE: usa los nombres REALES de los equipos/jugadores "
-            f"({p['home_name']} y {p['away_name']}); PROHIBIDO picks genericos tipo "
-            f"'Jugador A', 'Local' o 'equipo B'. Si de verdad no tienes datos del "
-            f"partido, responde {{\"error\": \"sin datos\"}} en vez de inventar."
-        )
 
         # Mercados REALES del bookmaker para este partido, con su cuota exacta.
-        # Se piden ANTES de preguntar a la IA (no despues) porque su lista es
-        # la que dice que jugadores tienen prop publicado: sin ella no se puede
-        # dar a la IA la forma de esos jugadores.
+        # Son la UNICA fuente del pick (mercado, seleccion y cuota): la
+        # generacion ya no consulta ninguna IA.
         markets_reales = []
         try:
             from cuotas_doradobet import mercados_reales as _mr
@@ -2535,22 +2472,10 @@ def generar_picks_dia(max_partidos: int = 120, forzar: bool = False) -> dict:
         except Exception:
             markets_reales = []
 
-        # Forma reciente de los JUGADORES con prop publicado (statsapi). Cierra
-        # el paso 'sacar sus analisis en lo que ha destacado ultimamente': antes
-        # solo se daba forma de equipo, y los props de jugador se elegian a ciegas.
-        mensaje += _form_jugadores_props(markets_reales)
-
-        # Si la IA ya agoto su cuota en ESTE ciclo (modelos en pausa por
-        # rate-limit por minuto), no reintentarla partido a partido: perderia
-        # minutos en timeouts de red. Se pasa directo al criterio cuantitativo
-        # sobre los mercados reales (cuota verdadera del bookmaker, 0 tokens).
-        # Asi el ciclo recorre TODA la ventana en lugar de abortarse en el
-        # primer partido sin respuesta de IA.
-        # Contexto del MOTOR (ESPN) que acompana al pick cuantitativo: aporta
-        # analisis real (ultimos partidos) sin gastar un token de IA.
-        # Forma V/E/D de los ultimos 5 (G=ganó, P=perdió, E=empate) para los
-        # chips de la tarjeta. Solo se agrega cuando hay datos reales: antes se
-        # escribia "sin datos" y la tarjeta quedaba con ruido.
+        # Contexto del MOTOR (ESPN) que acompana al pick: forma V/E/D de los
+        # ultimos 5 (G=ganó, P=perdió, E=empate) para los chips de la tarjeta y
+        # los ultimos partidos reales. Solo se agrega cuando hay datos reales:
+        # antes se escribia "sin datos" y la tarjeta quedaba con ruido.
         stats_motor = []
         for nombre, lado in ((p["away_name"], "away"), (p["home_name"], "home")):
             forma = _forma_v_e_d(recientes.get(lado))
@@ -2578,127 +2503,28 @@ def generar_picks_dia(max_partidos: int = 120, forzar: bool = False) -> dict:
             if pick:
                 modelo = "motor elo+mc"
 
-        # MOTOR PRIMERO (prioridad: no saturar la IA): tenis/NFL/NBA/MLB
-        # eligen con los mercados REALES de Doradobet + los ultimos partidos
-        # reales de ESPN, sin gastar un token. La IA solo interviene si el
-        # motor no encuentra ningun mercado resoluble publicable.
-        if pick:
-            pass
-        elif sin_cuota or p["sport"] in MOTOR_PRIMERO_DEPORTES:
+        # MOTOR, SIN IA: el pick sale SIEMPRE del criterio cuantitativo
+        # (mercados REALES de Doradobet + forma real de ESPN/FotMob). La
+        # generacion no llama a la IA en ningun punto: ni para elegir el
+        # mercado, ni para re-analizar un rechazo.
+        pick_sin_ia = False
+        if not pick:
             pick = _pick_deterministico(p, markets_reales, label,
                                         extra_stats=stats_motor,
                                         evitar_mercados=mercados_usados)
             modelo = "motor fotmob/espn (sin IA)"
-            if not pick and sin_cuota:
-                continue  # sin IA y sin mercados: sigue con el siguiente partido
-            if not pick:
-                # El motor no vio mercado publicable para este partido:
-                # unico caso en que estos deportes gastan un token de IA.
-                texto, modelo = _preguntar_ia(mensaje, p["sport"])
-                pick = _parsear_pick_json(texto)
-        else:
-            texto, modelo = _preguntar_ia(mensaje, p["sport"])
-            pick = _parsear_pick_json(texto)
-
-        if not pick and modelo == "SIN_CUOTA":
-            # SIN_CUOTA: la IA no respondio (TPD/ITPM del proveedor agotado).
-            # Antes aqui se cortaba el ciclo y el dia se quedaba sin
-            # picks. Ahora se sigue con ELECCION CUANTITATIVA sobre los mercados
-            # reales que ya tenemos: no gasta un solo token y la cuota es la
-            # verdadera del bookmaker, no una estimacion de la IA.
-            if not sin_cuota:
-                print(
-                    "[Dashboard] IA sin cuota: se generan picks por criterio "
-                    "cuantitativo sobre los mercados reales",
-                    flush=True,
-                )
-            sin_cuota = True
-            errores += 1
-            pick = _pick_deterministico(p, markets_reales, label,
-                                        extra_stats=stats_motor,
-                                        evitar_mercados=mercados_usados)
-            modelo = "cuantitativo (sin IA)"
-            if not pick:
-                # Un partido sin mercados publicables NO aborta el ciclo: con
-                # sin_cuota activo, los siguientes partidos entran por la rama
-                # cuantitativa de arriba y siguen generando aunque la IA no
-                # responda. Antes aqui habia un 'break' que dejaba el dia en 0.
-                continue
-
+            pick_sin_ia = bool(pick)
         if not pick:
-            if modelo == "SIN_CUOTA":
-                errores += 1
-                sin_cuota = True
-                continue  # no abortar: seguir con los demas partidos
-            # {"error": "sin datos"} es una respuesta valida de la IA: ese
-            # partido no tiene datos, no se reintenta cada ciclo. Un fallo
-            # transitorio (respuesta vacia/cortada) SI se reintenta.
-            #
-            # IMPORTANTE: un fallo de PROVEEDOR (cuota/saldo) NO se guarda como
-            # 'sin_datos'. Antes si: si el proveedor devolvia su mensaje de error
-            # dentro de un 200 OK, '_es_error_ia' lo reconocia tarde y el partido
-            # quedaba descartado 6 h con un motivo que mentia. Al reponer el
-            # saldo esos partidos seguian bloqueados. 'sin_datos' debe significar
-            # SOLO 'la IA decidio que no hay datos'.
-            if texto and '"error"' in texto.lower() and not _es_error_ia(texto):
-                db.registrar_descarte(p["event_id"], "sin_datos")
-            elif texto:
-                # Caida del proveedor: se contabiliza pero NO se cachea, para
-                # que el siguiente ciclo reintente cuando el proveedor vuelva.
-                from ai.proveedor_fallos import clasificar
-
-                print(
-                    f"[Dashboard] Proveedor fallo ({clasificar(texto)}): "
-                    f"{p['event_name'][:40]} NO se descarta",
-                    flush=True,
-                )
-                errores += 1
-            else:
-                errores += 1
+            # Este partido no tiene ningun mercado publicable y resoluble: se
+            # sigue con el siguiente (un partido sin datos no aborta el ciclo).
             continue
 
         market = (pick.get("market") or "").strip()
 
-        # RE-ANALISIS CON CUOTAS REALES. En vez de descartar el partido cuando
-        # la IA propone un mercado que no se puede resolver (o una cuota fuera
-        # de rango), se le vuelve a preguntar CON la lista real de mercados que
-        # el sportsbook tiene publicados y su cuota exacta. Asi la IA elige
-        # entre commodities que de verdad existen y que se pueden apostar, y el
-        # pick sale con la cuota real (no estimada).
-        intentos = 0
-        while intentos < REINTENTOS_REANALISIS:
-            intentos += 1
-            motivo = _motivo_rechazo_pick(
-                pick, p, disponibles, market, mercados_reales=markets_reales
-            )
-            if not motivo:
-                break
-            if intentos >= REINTENTOS_REANALISIS:
-                break
-            if motivo == "sin_datos":
-                break  # la IA no tiene datos del partido: no insistir
-            if motivo == "baja_probabilidad":
-                # Se insiste: el usuario pide que si no llega al 70% se busque
-                # OTRO pronostico del mismo partido, no que se abandone.
-                pass
-            mensaje = _mensaje_reanalisis(
-                p, label, markets_reales, motivo, intentos
-            )
-            texto, modelo = _preguntar_ia(mensaje, p["sport"])
-            if modelo == "SIN_CUOTA":
-                errores += 1
-                sin_cuota = True
-                break
-            nuevo = _parsear_pick_json(texto)
-            if not nuevo:
-                errores += 1
-                break
-            pick = nuevo
-            market = (pick.get("market") or "").strip()
-        else:
-            pass
-
-        # Ultimo filtro: si sigue sin ser publicable, se descarta.
+        # Ultimo filtro: si sigue sin ser publicable, se descarta. Antes habia
+        # aqui un bucle de RE-ANALISIS que volvia a preguntar a la IA (hasta 3
+        # veces) cuando el mercado no era resoluble o la cuota no cuadraba; ya
+        # no existe porque la generacion no llama a la IA.
         motivo_final = _motivo_rechazo_pick(
             pick, p, disponibles, market, mercados_reales=markets_reales
         )
@@ -2743,14 +2569,11 @@ def generar_picks_dia(max_partidos: int = 120, forzar: bool = False) -> dict:
             odds_final = round(cuota_real, 3)
         else:
             # SIN CUOTA REAL del bookmaker. Regla del usuario: NUNCA se
-            # publica una cuota ESTIMADA/inventada por la IA (el "cuota
-            # estimada" que el usuario rechaza explicitamente). Antes aqui se
-            # hacia  odds_final = pick.get("odds")  que, en la ruta IA, es una
-            # estimacion del modelo y no el precio real de Doradobet.
-            #   * pick CUANTITATIVO ("sin IA"): su odds salio ya de la lista
-            #     REAL de mercados de Doradobet, asi que es real y se acepta si
-            #     cae en el rango publicable.
-            #   * cualquier otro pick (el que devuelve la IA): se descarta.
+            # publica una cuota ESTIMADA/inventada.
+            #   * pick del MOTOR: su odds salio ya de la lista REAL de mercados
+            #     de Doradobet, asi que es real y se acepta si cae en el rango
+            #     publicable.
+            #   * cualquier otro pick: se descarta.
             odds_pick = None
             try:
                 odds_pick = float(pick.get("odds"))
@@ -2758,7 +2581,7 @@ def generar_picks_dia(max_partidos: int = 120, forzar: bool = False) -> dict:
                 odds_pick = None
             odds_real_heredada = (
                 odds_pick is not None
-                and (modelo == "cuantitativo (sin IA)" or bool(pick.get("_motor")))
+                and (pick_sin_ia or bool(pick.get("_motor")))
             )
             if odds_real_heredada:
                 if not (ODDS_MINIMA <= odds_pick <= ODDS_MAXIMA):
@@ -2771,23 +2594,18 @@ def generar_picks_dia(max_partidos: int = 120, forzar: bool = False) -> dict:
                 db.registrar_descarte(p["event_id"], "sin_cuota_real")
                 continue
 
-        # DOBLE VERIFICACION solo para candidatos GOLDEN (cuota 1.35-1.40):
-        # 2 pasadas independientes de la IA; AMBAS deben coincidir. Los
-        # STANDARD se publican con la verificacion del analisis principal.
-        #
         # GOLDEN = cuota 1.35-1.40 Y mercado de los que mas aciertan. Antes la
         # etiqueta dependia SOLO de la cuota, asi que un 'Aces totales' o un
         # 'Total tiros de esquina' a 1.36 salia como GOLDEN y acababa ANULADO:
         # de 23 golden solo quedo 1 acierto. Un golden tiene que ser un pick
         # que además se pueda RESOLVER y con un mercado de efectividad probada.
+        #
+        # SIN doble verificacion por IA: el pick ya paso el filtro de mercado
+        # resoluble + cuota real. Se guarda con verificado=0, asi que la tarjeta
+        # deja de mostrar "x2 verificado" (es lo honesto: ya no hay dos pasadas
+        # independientes que lo confirmen).
         es_golden = _es_golden(odds_final) and peso_mercado(market) >= 80
         verificado = 0
-        if es_golden:
-            verificado = _doble_verificar_pick(p, market, str(pick.get("selection", "")), label)
-            if verificado < VERIFICACIONES_PUBLICAR:
-                rechazados_sin_verificar += 1
-                db.registrar_descarte(p["event_id"], "sin_verificar")
-                continue
 
         # Procedencia de la cuota visible DENTRO del pick: el usuario tiene
         # que poder distinguir el precio REAL del bookmaker de una estimacion
