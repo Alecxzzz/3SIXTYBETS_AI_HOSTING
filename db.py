@@ -340,6 +340,7 @@ def init_db():
             titulo varchar(200) null,
             league varchar(40) null,
             selection varchar(200) not null,
+            porque text null,
             odds decimal(10, 2) null,
             confidence varchar(10) null,
             rationale text null,
