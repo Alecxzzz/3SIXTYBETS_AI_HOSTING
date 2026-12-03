@@ -5,6 +5,7 @@ __pycache__/
 .env.northflank
 .env.migracion
 .env.railway
+ENV_RAILWAY_SIN_AIVEN.txt
 *.db
 node_modules/
 dist/

@@ -255,7 +255,7 @@ def opinion_ia_parlay(data: dict) -> str:
 # SOPORTE CON IA (usa datos reales de la BD del usuario)
 # ------------------------------------------------------------------
 
-WHATSAPP = "50588287489"
+WHATSAPP = os.getenv("SUPPORT_WHATSAPP", "50588287489")
 KB_FILE = os.path.join(os.path.dirname(__file__), "soporte_kb.json")
 KB_DEFAULT = {
     "planes": {

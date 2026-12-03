@@ -564,8 +564,22 @@ def init_db():
             run_query(f"alter table player_props add column {column} {tipo}")
 
     # Migracion ligera: columnas para instalaciones previas.
-    for column in ("home_name", "away_name", "home_logo", "away_logo", "titulo", "league", "closing_odds",
-                   "tier", "verificado"):
+    # `porque` se agrega porque versiones previas de la tabla no la tenian y
+    # el insert de create_ai_pick() la requiere.
+    _columnas_ai_picks = {
+        "home_name": "varchar(400) null",
+        "away_name": "varchar(400) null",
+        "home_logo": "varchar(400) null",
+        "away_logo": "varchar(400) null",
+        "titulo": "varchar(400) null",
+        "league": "varchar(40) null",
+        "closing_odds": "decimal(10,2) null",
+        "porque": "text null",
+        "stats_ultimos5": "text null",
+        "tier": "varchar(20) null",
+        "verificado": "int not null default 0",
+    }
+    for column, tipo in _columnas_ai_picks.items():
         exists = run_query(
             """
             select count(*) as cnt from information_schema.columns
@@ -575,7 +589,6 @@ def init_db():
             fetchone=True,
         )
         if exists and not exists.get("cnt"):
-            tipo = "int not null default 0" if column == "verificado" else "varchar(400) null" if column != "tier" else "varchar(20) null"
             run_query(f"alter table ai_picks add column {column} {tipo}")
 
     stats_col = run_query(
@@ -637,6 +650,40 @@ def init_db():
     )
     if indice and not indice.get("cnt"):
         run_query("alter table users add unique key users_email_uq (email)")
+
+    # ------------------------------------------------------------------
+    # Validacion critica de esquema antes de arrancar schedulers.
+    # Si faltan tablas o columnas obligatorias, lanza RuntimeError para
+    # que el servicio no inicie con la BD inconsistente.
+    # ------------------------------------------------------------------
+    _tablas_criticas = ("users", "sessions", "ai_picks", "redeem_keys", "channels")
+    for tabla in _tablas_criticas:
+        existe = run_query(
+            """
+            select count(*) as cnt from information_schema.tables
+            where table_schema = database() and table_name = %s
+            """,
+            (tabla,),
+            fetchone=True,
+        )
+        if existe is None or not existe.get("cnt"):
+            raise RuntimeError(f"Tabla critica ausente en BD: {tabla}")
+
+    _columnas_obligatorias_ai_picks = (
+        "id", "sport", "event_id", "event_name", "market", "selection",
+        "porque", "odds", "result", "created_at",
+    )
+    for columna in _columnas_obligatorias_ai_picks:
+        existe = run_query(
+            """
+            select count(*) as cnt from information_schema.columns
+            where table_schema = database() and table_name = 'ai_picks' and column_name = %s
+            """,
+            (columna,),
+            fetchone=True,
+        )
+        if existe is None or not existe.get("cnt"):
+            raise RuntimeError(f"Columna obligatoria ausente en ai_picks: {columna}")
 
     ensure_admin_user()
 
@@ -879,9 +926,23 @@ def ensure_admin_user():
     # Admins adicionales (ADMIN_EXTRA_USERS, separados por coma): se promociona
     # a role='admin' con acceso ILIMITADO sin tocar su contrasena.
     extra = os.getenv("ADMIN_EXTRA_USERS", "")
+    extra_password = os.getenv("ADMIN_EXTRA_USERS_PASSWORD", "")
     for nombre in (u.strip() for u in extra.split(",") if u.strip()):
         usuario = get_user_by_username(nombre)
-        if usuario and usuario.get("role") != "admin":
+        if not usuario:
+            # Usuario no existe: crear con role=admin y la contraseña definida
+            run_query(
+                "insert into users (id, username, password_hash, role, access_expires_at, created_at) values (%s, %s, %s, 'admin', %s, %s)",
+                (
+                    secrets.token_urlsafe(16),
+                    nombre,
+                    hash_password(extra_password),
+                    datetime(9999, 12, 31, 23, 59, 59),
+                    now_utc(),
+                ),
+            )
+        elif usuario.get("role") != "admin":
+            # Usuario existe pero no es admin: promoverlo
             run_query(
                 "update users set role = 'admin', access_expires_at = %s where id = %s",
                 (access_expires_at, usuario["id"]),
@@ -1742,6 +1803,13 @@ def create_ai_pick(sport, sport_label, event_id, event_name, event_date,
                    home_name=None, away_name=None, home_logo=None, away_logo=None,
                    titulo=None, league=None, stats=None, porque=None,
                    tier=None, verificado=0):
+    # Validacion de campos obligatorios
+    if not event_id or not event_id.strip():
+        raise ValueError("event_id es obligatorio y no puede estar vacio")
+    if not market or not market.strip():
+        raise ValueError("market es obligatorio y no puede estar vacio")
+    if not selection or not selection.strip():
+        raise ValueError("selection es obligatorio y no puede estar vacio")
     pick_id = secrets.token_urlsafe(8)
     # GOLDEN PICK: cuota 1.35-1.40 + doble verificacion antes de publicar.
     # STANDARD: resto del rango publicable 1.20-2.50.

@@ -1,0 +1,32 @@
+$canales = @(
+    @{id=1; name="ANALISTAS TV (EN INGLES)"; stream="https://sportsgrid-plex.amagi.tv/playlist720p.m3u8"},
+    @{id=2; name="BEIN 1"; stream="https://1nyaler.streamhostingcdn.top/stream/23/index.m3u8"},
+    @{id=3; name="BEIN SPORTS EXTRA Ñ"; stream="https://aegis-cloudfront-1.tubi.video/01f6c149-449b-4248-8bda-2278799205ec/playlist.m3u8"},
+    @{id=4; name="BEIN SPORTS XTRA"; stream="https://bein-beinxtrasports-firetv.amagi.tv/playlist.m3u8"},
+    @{id=68; name="BEIN SPORTS USA"; stream="https://bigboss.bemtv.cn/STREAM/1716/playlist.m3u8"},
+    @{id=56; name="CANAL 4 (JUEGOS MLB)"; stream="http://45.228.234.9:8000/play/a07r/index.m3u8"},
+    @{id=5; name="CANAL AMERICA"; stream="http://38.252.215.33:8000/play/a006/10833287.m3u8"},
+    @{id=6; name="CBS SPORT GOLAZO"; stream="https://tvsen3.aynaott.com/34fJSjZP/index.m3u8"},
+    @{id=7; name="CBS UEFA CHAMPIONS LEAGUE"; stream="https://jmp2.uk/plu-65ea8b928145cb0008509426.m3u8"},
+    @{id=8; name="CLARO SPORTS"; stream="https://d1seb4wyirpp71.cloudfront.net/live/75898381-5c0a-4506-8ce0-98959aed7356/live.isml/live-audio_0=96000-video=2000000.m3u8"}
+    @{id=40; name="CLARO SPORTS 2"; stream="http://168.196.127.137:6001/play/a09d/index.m3u8"},
+    @{id=69; name="DAZN1"; stream="http://50.7.120.34:8080/DAZN1/index.m3u8"},
+    @{id=70; name="DAZN_3"; stream="http://23.237.104.106:8080/DAZN_3/index.m3u8"},
+    @{id=71; name="DAZN_4"; stream="http://23.237.104.106:8080/DAZN_4/index.m3u8"},
+    @{id=72; name="DAZN_5"; stream="http://23.237.104.106:8080/DAZN_5/index.m3u8"},
+    @{id=62; name="DIRECTV SPORTS"; stream="http://181.224.255.210:8001/play/a0s8/index.m3u8"},
+    @{id=60; name="DSPORTS 1"; stream="http://38.252.215.33:8000/play/a00q/index.m3u8"},
+    @{id=61; name="DSPORTS 2"; stream="http://38.252.215.33:8000/play/a00r/index.m3u8"},
+    @{id=9; name="ESPN 1"; stream="http://45.228.234.9:8000/play/a05c/index.m3u8"},
+    @{id=10; name="ESPN 2"; stream="http://45.228.234.9:8000/play/a05g/index.m3u8"}
+)
+    @{id=11; name="ESPN 3"; stream="http://45.228.234.9:8000/play/a05h/index.m3u8"},
+    @{id=12; name="ESPN 4"; stream="http://45.228.234.9:8000/play/a05j/index.m3u8"},
+    @{id=73; name="ESPN DEPORTES HD"; stream="https://bigboss.bemtv.cn/STREAM/732/playlist.m3u8"},
+    @{id=38; name="EUROSPORT 1"; stream="http://200.115.120.1:8000/play/ca118/index.m3u8"},
+    @{id=39; name="EUROSPORT 2"; stream="http://200.115.120.1:8000/play/ca119/index.m3u8"},
+    @{id=14; name="FOX DEPORTES (ESPAÑOL)"; stream="http://138.59.177.78:9999/play/a080/index.m3u8"},
+    @{id=64; name="FOX DEPORTES 2 ESPAÑOL"; stream="http://138.59.177.78:9999/play/a081/index.m3u8"},
+    @{id=15; name="FOX SPORTS"; stream="https://jmp2.uk/plu-5a74b8e1e22a61737979c6bf.m3u8"},
+    @{id=41; name="FOX SPORTS 2"; stream="http://200.115.120.1:8000/play/ca126/index.m3u8"},
+    @{id=16; name="FOX SPORTS CENTROAMERICA"; stream="http://168.228.44.241:9998/play/a09c/index.m3u8"}

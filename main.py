@@ -9,7 +9,7 @@ import requests as http_requests
 from fastapi import FastAPI, Request, Header, HTTPException, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse, StreamingResponse, JSONResponse, RedirectResponse, Response, FileResponse, HTMLResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 import db
 import emailer
@@ -173,15 +173,13 @@ RUTAS_PUBLICAS = {
     #    cookie no viaja, el pago NO se acredita. No expone datos: valida el ERN
     #    contra Pagadito y acredita por la orden ya registrada.
     "/pagadito/return",
-    # 5) STREAMING HLS: manifiestos/segmentos los pide hls.js. La puerta de acceso
-    #    al stream (sesión/token cuando TV_EXIGIR_STREAM lo exige, hosts públicos del
-    #    escaparate, rate limit y anti-SSRF) se aplica dentro de /hls-proxy y /live/*.
+    # /hls-proxy ES PUBLICO A NIVEL DE MIDDLEWARE pero se protege en el endpoint
+    # con _exigir_acceso_tv(ambito="stream") + TV_HOSTS_PERMITIDOS (whitelist).
+    # TV_EXIGIR_STREAM=0 (default) deja el proxy abierto pero rate-limited por IP.
+    # TV_EXIGIR_STREAM=1 exige sesion (requiere withCredentials en hls.js).
     "/hls-proxy",
-    # 6) CANARIO DE DESPLIEGUE. Devuelve el commit que esta corriendo y que
-    #    piezas estan activas, para poder comprobar desde el navegador si el
-    #    deploy subio. No expone nada de usuario ni del negocio: solo un hash de
-    #    commit y un mapa de features (true/false).
-    "/version",
+    # NOTA: /version QUEDA PUBLICO PERO SIN FEATURE FLAGS (solo commit hash).
+    #       Evita exponer superficie de ataque via feature flags.
 }
 
 # Recuperacion de contrasena. APAGADA por defecto: sus 4 rutas
@@ -205,17 +203,10 @@ TV_ESCAPARATE_PUBLICO = os.getenv(
     "TV_ESCAPARATE_PUBLICO", "0"
 ).strip().lower() in ("1", "true", "yes")
 
-# /hls-proxy y /live/* son recursos HLS (manifiestos/segmentos) consumidos por
-# hls.js: no pueden depender solo de la puerta global porque (1) las peticiones de
-# video no siempre llevan cabeceras/cookies como el resto de la API y (2) su
-# protección real la aplica el propio endpoint via TV_EXIGIR_STREAM / _exigir_acceso_tv
-# (y hosts públicos del escaparate). Se dejan pasar aquí y el handler decide.
-# /tv-live/* es el escaparate de /espn-gratis: el partido destacado, sus dos
-# senales y las alineaciones/estadisticas/tracker de FotMob. Va ABIERTO SIEMPRE
-# (sin depender de TV_ESCAPARATE_PUBLICO) porque esa pagina se vende como gancho
-# sin cuenta: si pide sesion, el visitante nuevo no ve nada. Lo que protege es
-# el propio endpoint: rate limit por IP y el partido sale de FREE_ESPN_EVENTOS,
-# nunca de un event_id que elija el cliente.
+# /live/* son recursos HLS (manifiestos/segmentos) consumidos por hls.js.
+# Se protegen con TV_EXIGIR_STREAM (sesión) y TV_HOSTS_PERMITIDOS (whitelist).
+# /tv-live/* es el escaparate ESPN: si TV_ESCAPARATE_PUBLICO=1 queda abierto
+# (es un gancho de venta). Si esta en 0, la puerta global exige sesion.
 RUTAS_PUBLICAS_PREFIJOS = ("/live", "/tv-live")
 
 
@@ -1777,14 +1768,14 @@ CHAT_GRATIS_MENSAJES = 2  # conversaciones (mensajes del usuario) gratis en el c
 
 # ---- Pydantic models ----
 class AuthSignup(BaseModel):
-    username: str
-    password: str
+    username: str = Field(..., min_length=1, max_length=64, description="Nombre de usuario")
+    password: str = Field(..., min_length=12, max_length=200, description="Contraseña (mínimo 12 caracteres)")
     redeem_code: str | None = None  # opcional: sin key se crea cuenta GRATIS
     email: str | None = None        # opcional: sin email no hay recuperacion
 
 class AuthSignin(BaseModel):
-    username: str
-    password: str
+    username: str = Field(..., min_length=1, max_length=64, description="Nombre de usuario")
+    password: str = Field(..., min_length=8, max_length=200, description="Contraseña del usuario")
 
 class MessageIn(BaseModel):
     role: str
@@ -1948,9 +1939,8 @@ def health():
 def version():
     """Que codigo esta corriendo DE VERDAD (para no adivinar si subio el deploy).
 
-    Railway inyecta `RAILWAY_GIT_COMMIT_SHA`. Si `resolver` no dice "v2" o
-    `nfl_mc` sale False, el servidor que estas mirando NO tiene este commit y
-    hay que redesplegar (o reiniciar el proceso si corre en local).
+    Railway inyecta `RAILWAY_GIT_COMMIT_SHA`. Devuelve SOLO el hash del commit
+    para no exponer feature flags que amplían la superficie de ataque.
     """
     import os as _os
 
@@ -1958,15 +1948,6 @@ def version():
         "commit": (_os.getenv("RAILWAY_GIT_COMMIT_SHA")
                    or _os.getenv("GIT_COMMIT")
                    or "desconocido"),
-        "resolver": "v2",
-        "features": {
-            "resolver_v2": True,
-            "resolver_tenis": True,
-            "auditoria": "ai_picks_audit",
-            "tennis_elo": "elo_ratings(tennis:atp)",
-            "nfl_mc": "nfl" in getattr(dashboard, "MOTOR_MC_DEPORTES", set()),
-            "props_nba": True,
-        },
     }
 
 
@@ -3898,6 +3879,7 @@ _SEGMENT_CACHE_TTL = 30  # segundos
 # contenedor supera el limite de memoria, Northflank lo reinicia y TODA la TV
 # cae de golpe sin que el error apunte al proxy.
 _SEGMENT_CACHE_MAX = 400
+_cache_warned = False  # Control para no spamear el log
 
 # Precargas en vuelo por manifiesto. hls.js vuelve a pedir el manifest cada
 # TARGETDURATION (~6s); sin este cerrojo cada peticion relanza el hilo que
