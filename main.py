@@ -169,6 +169,12 @@ RUTAS_PUBLICAS = {
     #    cola. Se compensa con rate limit + bloqueo por cuenta + auditoria.
     "/auth/signin",
     "/auth/signup",
+    # LOGIN CON GOOGLE: el navegador navega a estas dos sin cabecera
+    # Authorization (y el callback se valida con la cookie state firmada).
+    # Sin esto la puerta privada responde 401 y el login con Google no
+    # funciona nunca en produccion.
+    "/auth/google/login",
+    "/auth/google/callback",
     # 4) LA PAGARA EL QUE PAGA. Pagadito redirige el navegador aqui despues del
     #    cobro; si exige sesion y el usuario pago desde otro dispositivo o la
     #    cookie no viaja, el pago NO se acredita. No expone datos: valida el ERN
@@ -2133,7 +2139,10 @@ def redeem_key(request: Request, data: RedeemIn, user=Depends(get_current_user))
 def auth_google_login(request: Request):
     """Redirige al usuario a la pagina de consentimiento de Google."""
     if not google_auth.google_configurado():
-        raise HTTPException(503, "Google OAuth no esta configurado en el backend.")
+        print("[google] falta GOOGLE_CLIENT_ID/SECRET/REDIRECT_URI", flush=True)
+        return RedirectResponse(
+            f"{_google_frontend()}/?google_error=no_config", status_code=302
+        )
     state = google_auth.crear_state()
     # Guardar state en cookie separada (no la de sesion) para validar callback
     redirect_url = google_auth.google_login_url(state)
@@ -2150,65 +2159,95 @@ def auth_google_login(request: Request):
     return response
 
 
+def _google_frontend() -> str:
+    """A donde vuelve el navegador tras Google: el frontend del producto."""
+    fijo = (os.getenv("FRONTEND_URL") or "").strip()
+    if fijo:
+        return fijo.rstrip("/")
+    for origen in frontend_origins:
+        if origen.startswith("https://"):
+            return origen.rstrip("/")
+    return "https://threesixtybets.xyz"
+
+
 @app.get("/auth/google/callback")
 def auth_google_callback(request: Request, response: Response):
     """Callback de Google despues del consentimiento.
 
-    Intercambia el codigo por tokens, obtiene el perfil del usuario,
-    crea o inicia sesion con esa cuenta y devuelve el token.
+    Es una NAVEGACION del navegador (no un fetch): al terminar se vuelve al
+    frontend con ?google_token=<token> (exito) o ?google_error=<motivo>
+    (fallo). Asi el usuario no ve un JSON crudo en el dominio de la API y el
+    frontend canjea el token en /auth/me para abrir la sesion.
     """
+    frontend = _google_frontend()
+
     # Validar state (desde cookie)
     state_recibido = request.cookies.get("google_oauth_state", "")
     if not google_auth.validar_state(state_recibido):
-        raise HTTPException(400, "State invalido o expirado.")
+        security.evento("login_google_fallido", "denegado", request=request,
+                        detalle="state invalido")
+        return RedirectResponse(f"{frontend}/?google_error=state", status_code=302)
 
     # Obtener codigo de la query string
     query_params = dict(request.query_params)
     code = query_params.get("code")
     if not code:
-        raise HTTPException(400, "Falta el parametro 'code' en la callback.")
+        error = query_params.get("error") or "sin_codigo"
+        return RedirectResponse(
+            f"{frontend}/?google_error={quote(error)}", status_code=302
+        )
 
     # Intercambiar code por tokens
     try:
         tokens = google_auth.intercambiar_code(code)
-    except Exception as exc:
-        raise HTTPException(500, f"Error al intercambiar code: {str(exc)[:200]}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[google] token: {exc}", flush=True)
+        return RedirectResponse(f"{frontend}/?google_error=token", status_code=302)
 
     # Obtener perfil del usuario
     try:
         perfil = google_auth.obtener_perfil(tokens["access_token"])
-    except Exception as exc:
-        raise HTTPException(500, f"Error al obtener perfil: {str(exc)[:200]}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[google] perfil: {exc}", flush=True)
+        return RedirectResponse(f"{frontend}/?google_error=perfil", status_code=302)
 
     # Buscar o crear usuario
-    email = perfil.get("email") or ""
-    username = email.strip().lower() or perfil.get("name", "google_user")[:64]
+    email = (perfil.get("email") or "").strip().lower()
+    username = email or (perfil.get("name") or "google_user")[:64]
 
-    # Verificar si ya existe el usuario
-    user = db.get_user_by_username(username)
+    try:
+        user = db.get_user_by_email(email) if email else None
+        user = user or db.get_user_by_username(username)
+        if not user:
+            # Clave aleatoria: esta cuenta entra siempre por Google.
+            import secrets as _secrets
+            try:
+                user = db.create_user(
+                    username=username,
+                    password=_secrets.token_urlsafe(64),
+                    redeem_code=None,
+                )
+            except ValueError:
+                # Carrera entre dos callbacks: la cuenta ya la creo el otro.
+                user = db.get_user_by_username(username)
+            if user and email:
+                db.set_user_email(user["id"], email)
+                db.marcar_email_verificado(user["id"])
+    except Exception as exc:  # noqa: BLE001
+        print(f"[google] cuenta: {exc}", flush=True)
+        return RedirectResponse(f"{frontend}/?google_error=cuenta", status_code=302)
 
     if not user:
-        # Crear usuario con password_hash aleatorio (nunca usado para login)
-        import secrets as _secrets
-        try:
-            user = db.create_user(
-                username=username,
-                password=_secrets.token_urlsafe(64),  # hash irrelevante
-                redeem_code=None,
-            )
-        except ValueError:
-            # Username duplicado (race condition): reintentar
-            user = db.get_user_by_username(username)
+        return RedirectResponse(f"{frontend}/?google_error=cuenta", status_code=302)
 
-    # Crear sesion
+    # Crear sesion (cookie HttpOnly) y devolver el token al frontend
     token = db.create_session(user["id"])
     security.poner_cookie_sesion(response, token, request)
-    security.evento("login_google", "ok", usuario=user.get("username"), request=request)
-
-    # Usuario info devuelto (create_user ya retorna public_user)
-    return {"ok": True, "user": user, "redirect": "/"}
-
-
+    security.evento("login_google", "ok", usuario=user.get("username"),
+                    request=request)
+    return RedirectResponse(
+        f"{frontend}/?google_token={quote(token)}", status_code=302
+    )
 # ==============================
 # AUTH EXISTENTES (sin cambios)
 # ==============================
