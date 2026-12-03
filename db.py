@@ -924,7 +924,8 @@ def ensure_admin_user():
     )
 
     # Admins adicionales (ADMIN_EXTRA_USERS, separados por coma): se promociona
-    # a role='admin' con acceso ILIMITADO sin tocar su contrasena.
+    # a role='admin' con acceso ILIMITADO. Si se define ADMIN_EXTRA_USERS_PASSWORD,
+    # se establece esa contraseña (útil para crear usuarios nuevos o resetearlos).
     extra = os.getenv("ADMIN_EXTRA_USERS", "")
     extra_password = os.getenv("ADMIN_EXTRA_USERS_PASSWORD", "")
     for nombre in (u.strip() for u in extra.split(",") if u.strip()):
@@ -941,12 +942,19 @@ def ensure_admin_user():
                     now_utc(),
                 ),
             )
-        elif usuario.get("role") != "admin":
-            # Usuario existe pero no es admin: promoverlo
-            run_query(
-                "update users set role = 'admin', access_expires_at = %s where id = %s",
-                (access_expires_at, usuario["id"]),
-            )
+        else:
+            # Usuario existe: promover a admin si no lo es
+            if usuario.get("role") != "admin":
+                run_query(
+                    "update users set role = 'admin', access_expires_at = %s where id = %s",
+                    (access_expires_at, usuario["id"]),
+                )
+            # Actualizar contraseña si se define ADMIN_EXTRA_USERS_PASSWORD
+            if extra_password:
+                run_query(
+                    "update users set password_hash = %s where id = %s",
+                    (hash_password(extra_password), usuario["id"]),
+                )
 
 
 def get_user_by_username(username):
