@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 import db
 import emailer
 import estadisticas
+import google_auth
 import security
 import sports
 import fotmob
@@ -2125,7 +2126,91 @@ def redeem_key(request: Request, data: RedeemIn, user=Depends(get_current_user))
 
 
 # ==============================
-# RECUPERACION DE CONTRASENA (email + enlace magico)
+# LOGIN CON GOOGLE
+# ==============================
+
+@app.get("/auth/google/login")
+def auth_google_login(request: Request):
+    """Redirige al usuario a la pagina de consentimiento de Google."""
+    if not google_auth.google_configurado():
+        raise HTTPException(503, "Google OAuth no esta configurado en el backend.")
+    state = google_auth.crear_state()
+    # Guardar state en cookie separada (no la de sesion) para validar callback
+    redirect_url = google_auth.google_login_url(state)
+    response = RedirectResponse(url=redirect_url)
+    response.set_cookie(
+        key="google_oauth_state",
+        value=state,
+        httponly=True,
+        secure=security._es_https(request),
+        samesite="lax",
+        path="/",
+        max_age=600,  # 10 minutos
+    )
+    return response
+
+
+@app.get("/auth/google/callback")
+def auth_google_callback(request: Request, response: Response):
+    """Callback de Google despues del consentimiento.
+
+    Intercambia el codigo por tokens, obtiene el perfil del usuario,
+    crea o inicia sesion con esa cuenta y devuelve el token.
+    """
+    # Validar state (desde cookie)
+    state_recibido = request.cookies.get("google_oauth_state", "")
+    if not google_auth.validar_state(state_recibido):
+        raise HTTPException(400, "State invalido o expirado.")
+
+    # Obtener codigo de la query string
+    query_params = dict(request.query_params)
+    code = query_params.get("code")
+    if not code:
+        raise HTTPException(400, "Falta el parametro 'code' en la callback.")
+
+    # Intercambiar code por tokens
+    try:
+        tokens = google_auth.intercambiar_code(code)
+    except Exception as exc:
+        raise HTTPException(500, f"Error al intercambiar code: {str(exc)[:200]}")
+
+    # Obtener perfil del usuario
+    try:
+        perfil = google_auth.obtener_perfil(tokens["access_token"])
+    except Exception as exc:
+        raise HTTPException(500, f"Error al obtener perfil: {str(exc)[:200]}")
+
+    # Buscar o crear usuario
+    email = perfil.get("email") or ""
+    username = email.strip().lower() or perfil.get("name", "google_user")[:64]
+
+    # Verificar si ya existe el usuario
+    user = db.get_user_by_username(username)
+
+    if not user:
+        # Crear usuario con password_hash aleatorio (nunca usado para login)
+        import secrets as _secrets
+        try:
+            user = db.create_user(
+                username=username,
+                password=_secrets.token_urlsafe(64),  # hash irrelevante
+                redeem_code=None,
+            )
+        except ValueError:
+            # Username duplicado (race condition): reintentar
+            user = db.get_user_by_username(username)
+
+    # Crear sesion
+    token = db.create_session(user["id"])
+    security.poner_cookie_sesion(response, token, request)
+    security.evento("login_google", "ok", usuario=user.get("username"), request=request)
+
+    # Usuario info devuelto (create_user ya retorna public_user)
+    return {"ok": True, "user": user, "redirect": "/"}
+
+
+# ==============================
+# AUTH EXISTENTES (sin cambios)
 # ==============================
 # Flujo: el usuario pide el enlace -> se guarda un token de un solo uso
 # (hasheado en la BD) y se manda un email con /recuperar?token=... -> el usuario
