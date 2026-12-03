@@ -2135,13 +2135,48 @@ def redeem_key(request: Request, data: RedeemIn, user=Depends(get_current_user))
 # LOGIN CON GOOGLE
 # ==============================
 
+def _origen_permitido(origen: str) -> bool:
+    """True si el origen esta en la lista blanca (la misma regla de CORS)."""
+    if not origen:
+        return False
+    if origen in frontend_origins:
+        return True
+    if _ORIGENES_REGEX:
+        try:
+            return bool(re.fullmatch(_ORIGENES_REGEX, origen))
+        except re.error:
+            return False
+    return False
+
+
+def _google_frontend(request: Request = None) -> str:
+    """A donde vuelve el navegador tras Google.
+
+    Primero el ?volver= que manda el frontend, validado contra la lista
+    blanca de CORS. Antes se elegia "el primer origen https" de
+    FRONTEND_ORIGINS y el navegador volvia a un despliegue viejo de Vercel
+    que ya no existe (404 DEPLOYMENT_NOT_FOUND), perdiendo el token. Si no
+    hay ?volver= valido: FRONTEND_URL y, si no, el dominio del producto.
+    """
+    if request is not None:
+        pedido = (request.query_params.get("volver") or "").strip().rstrip("/")
+        if pedido and _origen_permitido(pedido):
+            return pedido
+    fijo = (os.getenv("FRONTEND_URL") or "").strip()
+    if fijo:
+        return fijo.rstrip("/")
+    for dominio in DOMINIOS_PRODUCTO:
+        return f"https://{dominio}"
+    return "https://threesixtybets.xyz"
+
+
 @app.get("/auth/google/login")
 def auth_google_login(request: Request):
     """Redirige al usuario a la pagina de consentimiento de Google."""
     if not google_auth.google_configurado():
         print("[google] falta GOOGLE_CLIENT_ID/SECRET/REDIRECT_URI", flush=True)
         return RedirectResponse(
-            f"{_google_frontend()}/?google_error=no_config", status_code=302
+            f"{_google_frontend(request)}/?google_error=no_config", status_code=302
         )
     state = google_auth.crear_state()
     # Guardar state en cookie separada (no la de sesion) para validar callback
@@ -2156,20 +2191,18 @@ def auth_google_login(request: Request):
         path="/",
         max_age=600,  # 10 minutos
     )
+    # A donde volver tras Google: esta cookie si sobrevive al viaje por Google
+    # (el ?volver= de esta peticion no llega al callback).
+    response.set_cookie(
+        key="google_return",
+        value=_google_frontend(request),
+        httponly=True,
+        secure=security._es_https(request),
+        samesite="lax",
+        path="/",
+        max_age=600,
+    )
     return response
-
-
-def _google_frontend() -> str:
-    """A donde vuelve el navegador tras Google: el frontend del producto."""
-    fijo = (os.getenv("FRONTEND_URL") or "").strip()
-    if fijo:
-        return fijo.rstrip("/")
-    for origen in frontend_origins:
-        if origen.startswith("https://"):
-            return origen.rstrip("/")
-    return "https://threesixtybets.xyz"
-
-
 @app.get("/auth/google/callback")
 def auth_google_callback(request: Request, response: Response):
     """Callback de Google despues del consentimiento.
@@ -2179,7 +2212,9 @@ def auth_google_callback(request: Request, response: Response):
     (fallo). Asi el usuario no ve un JSON crudo en el dominio de la API y el
     frontend canjea el token en /auth/me para abrir la sesion.
     """
-    frontend = _google_frontend()
+    frontend = (request.cookies.get("google_return") or "").strip().rstrip("/")
+    if not _origen_permitido(frontend):
+        frontend = _google_frontend()
 
     # Validar state (desde cookie)
     state_recibido = request.cookies.get("google_oauth_state", "")
