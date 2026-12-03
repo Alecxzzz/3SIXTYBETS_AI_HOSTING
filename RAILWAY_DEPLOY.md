@@ -86,7 +86,7 @@ python env_para_railway.py
 
 ```
 PUBLIC_BASE_URL=https://<tu-dominio>.up.railway.app
-FRONTEND_ORIGINS=https://threesixtybets-chat.vercel.app,https://threesixtybets.com
+FRONTEND_ORIGINS=https://threesixtybets.xyz
 CHAT_CONV_SECRET=<el MISMO string largo que ya tenias>
 ```
 

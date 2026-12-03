@@ -2162,9 +2162,16 @@ def _google_frontend(request: Request = None) -> str:
         pedido = (request.query_params.get("volver") or "").strip().rstrip("/")
         if pedido and _origen_permitido(pedido):
             return pedido
-    fijo = (os.getenv("FRONTEND_URL") or "").strip()
+    # FRONTEND_URL solo manda si es un dominio de verdad: en el panel seguia
+    # apuntando a threesixtybets-chat.vercel.app, un despliegue que ya no
+    # existe (404 DEPLOYMENT_NOT_FOUND) y el usuario volvia ahi tras Google.
+    # Un host de despliegue efimero no es "el frontend del producto".
+    fijo = (os.getenv("FRONTEND_URL") or "").strip().rstrip("/")
     if fijo:
-        return fijo.rstrip("/")
+        host = (urlparse(fijo).hostname or "").lower()
+        if host and not any(host == s or host.endswith("." + s)
+                            for s in _MULTIINQUILINO):
+            return fijo
     for dominio in DOMINIOS_PRODUCTO:
         return f"https://{dominio}"
     return "https://threesixtybets.xyz"
@@ -3043,7 +3050,7 @@ def pagadito_create_payment(data: PagaditoPaymentIn, user=Depends(get_current_us
                 "price": float(plan["amount"]),
                 "url_product": os.getenv(
                     "PAGADITO_PRODUCT_URL",
-                    "https://threesixtybets-chat.vercel.app",
+                    "https://threesixtybets.xyz",
                 ),
             }],
             currency="USD",
@@ -3093,7 +3100,7 @@ def pagadito_return(request: Request):
 
     frontend = os.getenv(
         "PAGADITO_RETURN_REDIRECT",
-        "https://threesixtybets-chat.vercel.app",
+        "https://threesixtybets.xyz",
     ).rstrip("/")
 
     params = dict(request.query_params)
