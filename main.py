@@ -5486,6 +5486,46 @@ FREE_ESPN_STREAM_URL = "https://tinyurl.com/SaSha-48/30063/index.m3u8"  # ESPN D
 #                                       IP y la fuente responde 403)
 FREE_ESPN_EVENTOS = [
     {
+        # UFC Fight Night: Israel Adesanya vs Roman Kopylov
+        # (2026-12-05; cartelera desde 14:50Z, estelar 18:00Z).
+        # ESPN mete TODA la cartelera en un solo evento y lo titula
+        # "UFC Fight Night: Adesanya vs Kopylov", asi que los tokens se
+        # buscan tambien en el nombre del evento (ver _free_espn_buscar_partido).
+        "sport": "mma",
+        "match": ("adesanya", "kopylov"),
+        "opciones": [
+            # Paramount+ (feed principal de la pelea). DASH CENC ClearKey: la
+            # llave la entrega /tv-live/stream como {"drm": {"clearkey"}} y
+            # la pagina la carga en dash.js con el CDM del navegador.
+            {
+                "label": "UFC PARAMOUNT+ FHD",
+                "url": "https://otte.live.fly.ww.aiv-cdn.net/iad-nitro/live/clients/dash/enc/kakccnursa/out/v1/fd145d5e3bd2484498077b0306467ada/cenc.mpd",
+                "embed": False,
+                "clearkey": "42d037632738d5ab9ceab3c7bf34bb3d:92f0994a5d3c1f4b71df4160fdc687b4",
+            },
+            {
+                "label": "TNT SPORTS FHD",
+                "url": "https://otte.cache.aiv-cdn.net/bom-nitro/live/clients/dash/enc/dev1hjwzh9/out/v1/a5f0ee7ad7b24906b14f43bebbbe4678/cenc.mpd",
+                "embed": False,
+                "clearkey": "cc91508324ce9dcaf425a43d58f1d9d4:643e5474d9edd87c7d9091c8c97994ca",
+            },
+            {
+                "label": "UFC TV FHD",
+                "url": "https://otte.cache.aiv-cdn.net/bom-nitro/live/clients/dash/enc/9v8cttmhcw/out/v1/df4c5196e3d74e7d8f484fc25d9034f1/cenc.mpd",
+                "embed": False,
+                "clearkey": "a49085f8da5e65af1efff0edac830b1f:4659bc58a85c062e3fe0c039a446fe47",
+            },
+            # Gooz exige su propio Referer (FREE_ESPN_REFERERS): van por /hls-proxy.
+            {"label": "PARAMOUNT+ HD", "url": "https://chatgpt.hereisman.net/playlist/61859/load-playlist?&.m3u8", "embed": False},
+            {"label": "PARAMOUNT+ HD 2", "url": "https://chatgpt.hereisman.net/playlist/61844/load-playlist?&.m3u8", "embed": False},
+            {"label": "HD SERVER", "url": "https://chatgpt.hereisman.net/playlist/61845/load-playlist.m3u8", "embed": False},
+            {"label": "UFC LIVE FHD", "url": "https://ubuntu.fromthyheart.site/dailymotion/live/playlist/24.m3u8", "embed": False},
+            # HTTP plano: en https el navegador lo bloquea (mixed content), asi
+            # que pasa por el proxy con el Referer de la fuente.
+            {"label": "SD SERVER", "url": "http://193.47.62.41/hls/frfrfr.m3u8", "referer": "http://www.fawanews.sc/"},
+        ],
+    },
+    {
         # LaLiga: Real Madrid vs Alavés (2026-11-28 20:00Z, en juego).
         # OJO: ESPN lo publica como "Real Madrid vs Alavés" (Madrid local).
         "match": ("real madrid", "alaves"),
@@ -5732,7 +5772,11 @@ def _free_espn_buscar_partido(ahora=None):
         for g in agendas[clave]:
             home = (g.get("home") or {}).get("name") or ""
             away = (g.get("away") or {}).get("name") or ""
-            if all(t in _sin_acentos(f"{home} {away}") for t in tokens):
+            # MMA/UFC: ESPN junta la cartelera entera en un evento y el nombre
+            # del evento (no los competidores) trae la pelea estelar.
+            titulo = g.get("name") or ""
+            if (all(t in _sin_acentos(f"{home} {away}") for t in tokens)
+                    or all(t in _sin_acentos(titulo) for t in tokens)):
                 apertura, cierre = _free_espn_ventana(g)
                 juego = dict(g)
                 juego["_sport"] = deporte

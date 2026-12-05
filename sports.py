@@ -913,8 +913,12 @@ def _linescores(competitor: dict) -> list:
     return out
 
 
-def _parse_event(event: dict, league_label: str, league_code: str | None) -> dict:
-    comp = (event.get("competitions") or [{}])[0]
+def _parse_event(event: dict, league_label: str, league_code: str | None,
+                 sport: str | None = None) -> dict:
+    comps = event.get("competitions") or [{}]
+    # MMA/UFC: ESPN mete TODA la cartelera en un solo evento (una competencia
+    # por pelea) y la estelar va al final; la primera es una preliminar.
+    comp = comps[-1] if sport == "mma" and len(comps) > 1 else comps[0]
 
     home, away = {}, {}
     home_linescores, away_linescores = [], []
@@ -1302,7 +1306,7 @@ def get_standings(league: str) -> dict:
                 codigo, nombre = par
                 try:
                     data = _fetch_scoreboard(path, league=codigo)
-                    return [_parse_event(event, nombre, codigo)
+                    return [_parse_event(event, nombre, codigo, sport=sport)
                             for event in data.get("events", [])]
                 except Exception:
                     return []  # una liga que falla no tira todo el deporte
@@ -1328,7 +1332,7 @@ def get_standings(league: str) -> dict:
         else:
             data = _fetch_scoreboard(path)
             for event in data.get("events", []):
-                games.append(_parse_event(event, label, None))
+                games.append(_parse_event(event, label, None, sport=sport))
 
         for g in games:
             g["sport_path"] = path
@@ -2435,7 +2439,7 @@ def get_game_detail(sport: str, event_id: str, league_code: str | None = None) -
         data = _fetch_scoreboard("mma/ufc")
         for event in data.get("events", []):
             if str(event.get("id")) == str(event_id):
-                parsed = _parse_event(event, label, None)
+                parsed = _parse_event(event, label, None, sport=sport)
                 # El endpoint /stats/ai-analysis consume detail["teams"] con
                 # {homeAway, name, score, records, linescores}. Normalizamos
                 # el resultado de MMA (que usa home/away) al formato esperado.
@@ -2715,7 +2719,7 @@ def _sport_games_fresh(sport: str, league: str | None, path: str, label: str, ca
             except Exception as exc:
                 return [], str(exc)
             out = [
-                _parse_event(ev, nombre, codigo)
+                _parse_event(ev, nombre, codigo, sport=sport)
                 for ev in data.get("events", [])
             ]
             return out, None
@@ -2760,7 +2764,7 @@ def _sport_games_fresh(sport: str, league: str | None, path: str, label: str, ca
         try:
             data = _fetch_scoreboard(path, league)
             games = [
-                _parse_event(ev, label, league)
+                _parse_event(ev, label, league, sport=sport)
                 for ev in data.get("events", [])
             ]
         except Exception as exc:
