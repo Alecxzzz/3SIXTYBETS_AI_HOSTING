@@ -995,6 +995,88 @@ def _parse_event(event: dict, league_label: str, league_code: str | None,
     }
 
 
+ESPN_CORE = "https://sports.core.api.espn.com/v2/sports/mma/leagues/ufc"
+
+# Estadisticas de una pelea que se pintan en /espn-gratis. Cada fila:
+# (nombre en la API de ESPN, etiqueta en la pagina, par hecho/intento o None).
+MMA_ESTADISTICAS = (
+    ("totalStrikesLanded", "Golpes totales", ("totalStrikesLanded", "totalStrikesAttempted")),
+    ("sigStrikesLanded", "Golpes significativos", ("sigStrikesLanded", "sigStrikesAttempted")),
+    ("takedownsLanded", "Takedowns", ("takedownsLanded", "takedownsAttempted")),
+    ("knockDowns", "Derribos", None),
+    ("submissions", "Sumisiones", None),
+    ("reversals", "Reversiones", None),
+    ("advances", "Avances", None),
+    ("timeInControl", "Tiempo en control", None),
+)
+
+
+def _core_json(url: str) -> dict:
+    """GET a la API core de ESPN (la que trae el boxscore pelea por pelea)."""
+    resp = http_requests.get(url, timeout=10, headers=ESPN_HEADERS)
+    resp.raise_for_status()
+    return resp.json()
+
+
+def get_mma_stats(event_id: str) -> dict:
+    """Estadisticas de la pelea estelar de un evento UFC.
+
+    La API "site" no expone /summary para MMA (404) y el scoreboard solo trae
+    los nombres y el record, asi que los golpes, takedowns y control salen de
+    la API core: evento -> competencias (la estelar es la ultima, igual que en
+    _parse_event) -> competidores (order 1 = local) -> statistics.
+
+    Devuelve {"filas": [{"label", "home", "away"}], "empezada": bool}. Las
+    filas en cero se omiten: antes de la pelea ESPN devuelve todo a 0 y no
+    tiene sentido pintar una tabla de ceros.
+    """
+    event_id = str(event_id or "").strip()
+    if not event_id:
+        return {}
+    clave = f"mma_stats:{event_id}"
+    cacheado = _cache_get(clave)
+    if cacheado is not None:
+        return cacheado
+
+    base = f"{ESPN_CORE}/events/{event_id}"
+    try:
+        competencias = _core_json(f"{base}/competitions").get("items") or []
+        if not competencias:
+            return {}
+        comp_id = str(competencias[-1].get("id") or "")
+        items = _core_json(f"{base}/competitions/{comp_id}/competitors").get("items") or []
+        items = sorted(items, key=lambda it: it.get("order") or 99)
+        if len(items) < 2:
+            return {}
+        valores = []
+        for item in items[:2]:
+            stats = _core_json(
+                f"{base}/competitions/{comp_id}/competitors/{item.get('id')}/statistics"
+            )
+            plano = {}
+            for categoria in (stats.get("splits") or {}).get("categories") or []:
+                for stat in categoria.get("stats") or []:
+                    plano[stat.get("name")] = (stat.get("displayValue") or "").strip()
+            valores.append(plano)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[mma] estadisticas no disponibles: {exc!r}", flush=True)
+        return {}
+
+    filas = []
+    for nombre, etiqueta, combo in MMA_ESTADISTICAS:
+        if combo:
+            lados = [f"{v.get(combo[0]) or '0'}/{v.get(combo[1]) or '0'}" for v in valores]
+        else:
+            lados = [v.get(nombre) or "0" for v in valores]
+        if all(lado in ("0", "0/0", "0:00") for lado in lados):
+            continue
+        filas.append({"label": etiqueta, "home": lados[0], "away": lados[1]})
+
+    resultado = {"filas": filas, "competicion": comp_id, "empezada": bool(filas)}
+    _cache_set(clave, resultado)
+    return resultado
+
+
 def _parse_tennis(events: list) -> list:
     """Parsea tenis de ESPN.
 

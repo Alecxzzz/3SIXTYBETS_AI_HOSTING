@@ -5904,6 +5904,8 @@ def free_espn_match(request: Request):
             "score": (base or {}).get("score") if base is not None else equipo.get("score"),
             "winner": (base or {}).get("winner") if base is not None else equipo.get("winner"),
             "statistics": stats,
+            # Record ("24-6-0"): en UFC es el dato que se pinta bajo el nombre.
+            "record": equipo.get("record"),
             "linescores": _free_espn_cuartos((base or {}).get("linescores")),
         })
 
@@ -5912,6 +5914,16 @@ def free_espn_match(request: Request):
     estado_partido = str(detail.get("state") or game.get("state") or "").lower()
     iniciado = estado_partido in ("in", "post")
     boxscore = (detail.get("players_box") or []) if iniciado else []
+
+    # UFC no tiene boxscore por jugador: los golpes, takedowns y control de la
+    # pelea salen de la API core de ESPN y se anexan solo si hay datos.
+    mma = {}
+    if (game.get("_sport") or FREE_ESPN_SPORT) == "mma":
+        try:
+            import sports
+            mma = sports.get_mma_stats(str(game.get("id")))
+        except Exception as exc:  # noqa: BLE001
+            print(f"[match] stats MMA no disponibles: {exc!r}", flush=True)
 
     dentro_ventana = (apertura <= ahora <= cierre) and game.get("state") != "post"
     tiempo_restante = max(0, int((cierre - ahora).total_seconds())) if dentro_ventana else 0
@@ -5933,6 +5945,8 @@ def free_espn_match(request: Request):
         "sport": game.get("_sport") or FREE_ESPN_SPORT,
         "league_code": game.get("_liga"),
         "teams": teams,
+        # Estadisticas de la pelea (UFC): {"filas": [{label, home, away}]}.
+        "mma": mma,
         # Boxscore EN VIVO (una entrada por equipo, con sus jugadores). Vacio
         # antes del salto inicial: la pagina lo oculta hasta que empieza.
         "boxscore": boxscore,
