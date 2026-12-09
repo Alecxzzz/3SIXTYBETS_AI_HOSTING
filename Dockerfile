@@ -4,7 +4,8 @@ FROM python:3.11-slim
 # Logs sin buffer: Railway muestra los print() en vivo (si no, aparecen a
 # trozos y parece que el contenedor esta mudo). Sin .pyc dentro de la imagen.
 ENV PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONPATH=/app:/app/scripts
 
 WORKDIR /app
 
