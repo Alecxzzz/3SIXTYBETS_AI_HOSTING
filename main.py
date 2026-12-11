@@ -5533,6 +5533,12 @@ FREE_ESPN_EVENTOS = [
         "fijo": True,
         "nombre": "Tyson Fury vs Anthony Joshua",
         "equipos": ["Tyson Fury", "Anthony Joshua"],
+        # Fotos de cada peleador (mismo orden que "equipos"): la pagina las
+        # pinta en redondo en el marcador. Son archivos del frontend.
+        "fotos": [
+            "https://threesixtybets.xyz/fury.jpg",
+            "https://threesixtybets.xyz/joshua.jpg",
+        ],
         "liga": "Boxeo - PPV",
         "match": ("tyson fury", "joshua"),
         "desde": "2026-12-11T22:00:00Z",
@@ -5766,14 +5772,21 @@ def _free_espn_juego_fijo(cfg: dict, ahora):
     if hasta and ahora > hasta:
         return None
     equipos = cfg.get("equipos") or []
+    fotos = cfg.get("fotos") or []
     apertura = desde or ahora
     return {
         "id": cfg.get("id") or f"fijo-{int(apertura.timestamp())}",
         "date": apertura.isoformat(),
         "name": cfg.get("nombre") or " vs ".join(equipos),
         "state": "pre" if ahora < apertura else "in",
-        "home": {"name": equipos[0] if equipos else "Local"},
-        "away": {"name": equipos[1] if len(equipos) > 1 else "Visitante"},
+        "home": {
+            "name": equipos[0] if equipos else "Local",
+            "logo": fotos[0] if fotos else None,
+        },
+        "away": {
+            "name": equipos[1] if len(equipos) > 1 else "Visitante",
+            "logo": fotos[1] if len(fotos) > 1 else None,
+        },
         "league": cfg.get("liga") or "",
         "_sport": cfg.get("sport") or "boxing",
         "_liga": None,
