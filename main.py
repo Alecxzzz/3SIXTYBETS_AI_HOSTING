@@ -5526,6 +5526,33 @@ FREE_ESPN_EVENTOS = [
         ],
     },
     {
+        # BOXEO: Tyson Fury vs Anthony Joshua. NO sale de la agenda de ESPN:
+        # el evento trae su propia ventana ("desde"/"hasta") y sus equipos
+        # ("equipos"). Ambas señales son DASH CENC con llave ClearKey.
+        "sport": "boxing",
+        "fijo": True,
+        "nombre": "Tyson Fury vs Anthony Joshua",
+        "equipos": ["Tyson Fury", "Anthony Joshua"],
+        "liga": "Boxeo - PPV",
+        "match": ("tyson fury", "joshua"),
+        "desde": "2026-12-11T22:00:00Z",
+        "hasta": "2026-12-13T06:00:00Z",
+        "opciones": [
+            {
+                "label": "TNT SPORTS",
+                "url": "https://otte.cache.aiv-cdn.net/bom-nitro/live/clients/dash/enc/9v8cttmhcw/out/v1/df4c5196e3d74e7d8f484fc25d9034f1/cenc.mpd",
+                "clearkey": "a49085f8da5e65af1efff0edac830b1f:4659bc58a85c062e3fe0c039a446fe47",
+                "embed": False,
+            },
+            {
+                "label": "TNT SPORTS 2",
+                "url": "https://otte.cache.aiv-cdn.net/bom-nitro/live/clients/dash/enc/dev1hjwzh9/out/v1/a5f0ee7ad7b24906b14f43bebbbe4678/cenc.mpd",
+                "clearkey": "cc91508324ce9dcaf425a43d58f1d9d4:643e5474d9edd87c7d9091c8c97994ca",
+                "embed": False,
+            },
+        ],
+    },
+    {
         # LaLiga: Real Madrid vs Alavés (2026-11-28 20:00Z, en juego).
         # OJO: ESPN lo publica como "Real Madrid vs Alavés" (Madrid local).
         "match": ("real madrid", "alaves"),
@@ -5715,6 +5742,47 @@ def _free_espn_stream_de(nombre: str) -> str:
     return _free_espn_opciones_de(nombre)[0]["url"]
 
 
+def _free_espn_fecha(valor):
+    """ISO (con o sin Z) -> datetime UTC, o None si no se puede leer."""
+    from datetime import datetime, timezone
+
+    if not valor:
+        return None
+    try:
+        return datetime.fromisoformat(str(valor).replace("Z", "+00:00")).astimezone(timezone.utc)
+    except (ValueError, TypeError):
+        return None
+
+
+def _free_espn_juego_fijo(cfg: dict, ahora):
+    """Partido que NO sale de la agenda de ESPN (boxeo, especiales).
+
+    El evento define su ventana con "desde"/"hasta" (ISO UTC) y sus equipos
+    con "equipos": [local, visitante]. Devuelve un dict con la misma forma
+    que un juego de ESPN, para que el resto de la pagina no cambie.
+    """
+    desde = _free_espn_fecha(cfg.get("desde"))
+    hasta = _free_espn_fecha(cfg.get("hasta"))
+    if hasta and ahora > hasta:
+        return None
+    equipos = cfg.get("equipos") or []
+    apertura = desde or ahora
+    return {
+        "id": cfg.get("id") or f"fijo-{int(apertura.timestamp())}",
+        "date": apertura.isoformat(),
+        "name": cfg.get("nombre") or " vs ".join(equipos),
+        "state": "pre" if ahora < apertura else "in",
+        "home": {"name": equipos[0] if equipos else "Local"},
+        "away": {"name": equipos[1] if len(equipos) > 1 else "Visitante"},
+        "league": cfg.get("liga") or "",
+        "_sport": cfg.get("sport") or "boxing",
+        "_liga": None,
+        "_fijo": True,
+        "_apertura": apertura,
+        "_cierre": hasta or apertura,
+    }
+
+
 def _free_espn_agenda(sport: str, liga: str | None) -> list:
     """Partidos del dia de un deporte/liga ESPN (sports cachea 60s)."""
     import sports
@@ -5760,7 +5828,17 @@ def _free_espn_buscar_partido(ahora=None):
     agendas = {}  # (deporte, liga) -> partidos consultados
 
     candidatos = []
+    # Eventos con ventana propia (boxeo y especiales): no consultan ESPN.
     for cfg in FREE_ESPN_EVENTOS:
+        if not cfg.get("fijo"):
+            continue
+        fijo = _free_espn_juego_fijo(cfg, ahora)
+        if fijo:
+            candidatos.append((cfg, fijo, fijo["_apertura"], fijo["_cierre"]))
+
+    for cfg in FREE_ESPN_EVENTOS:
+        if cfg.get("fijo"):
+            continue
         tokens = _free_espn_tokens(cfg)
         if not tokens:
             continue
@@ -5803,6 +5881,11 @@ def _free_espn_buscar_partido(ahora=None):
 def _free_espn_ventana(game: dict):
     """Devuelve (apertura, cierre) de la ventana gratis como datetimes UTC."""
     from datetime import datetime, timedelta, timezone
+
+    # Evento fijo: su ventana viene explicita, sin margen de kickoff.
+    ap, ci = game.get("_apertura"), game.get("_cierre")
+    if ap and ci:
+        return ap, ci
 
     fecha = (game.get("date") or "").replace("Z", "+00:00")
     try:
@@ -5876,15 +5959,16 @@ def free_espn_match(request: Request):
     away = game.get("away") or {}
 
     detail = {}
-    try:
-        import sports
-        detail = sports.get_game_detail(game.get("_sport") or FREE_ESPN_SPORT, str(game.get("id"))) or {}
-    except Exception as exc:
-        # ESPN temporalmente no disponible: devolver mensaje claro en lugar de
-        # lista de equipos vacia (que hace que el reproductor quede en
-        # "estadisticas cargando" sin nunca pintar nada).
-        print(f"[match] ESPN stats no disponibles: {exc!r}", flush=True)
-        detail = {"error": "ESPN temporalmente no disponible", "teams": []}
+    if not game.get("_fijo"):
+        try:
+            import sports
+            detail = sports.get_game_detail(game.get("_sport") or FREE_ESPN_SPORT, str(game.get("id"))) or {}
+        except Exception as exc:
+            # ESPN temporalmente no disponible: devolver mensaje claro en lugar de
+            # lista de equipos vacia (que hace que el reproductor quede en
+            # "estadisticas cargando" sin nunca pintar nada).
+            print(f"[match] ESPN stats no disponibles: {exc!r}", flush=True)
+            detail = {"error": "ESPN temporalmente no disponible", "teams": []}
 
     teams = []
     base_equipos = detail.get("teams") or []
