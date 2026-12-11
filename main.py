@@ -4434,6 +4434,63 @@ def hls_proxy(request: Request, url: str, referer: str = None):
     )
 
 
+@app.get("/dash-proxy")
+def dash_proxy(request: Request, url: str):
+    """Entrega un MPD DASH con UN SOLO periodo (el ultimo).
+
+    Los canales de boxeo publican un MPD dinamico con varios Periods (bloques
+    de programa y de avisos). Shaka 4.7 revienta al combinarlos cuando la llave
+    es ClearKey: error 4038 (INCONSISTENT_DRM_ACROSS_PERIODS), y el video se
+    queda en negro. Con un solo Period no hay nada que combinar.
+
+    El <BaseURL> absoluto mantiene los segmentos en el CDN original, asi que el
+    proxy solo sirve el manifiesto (unos KB cada 5 s).
+    """
+    if not url or not re.match(r"^https?://", url.strip()):
+        raise HTTPException(400, "Parámetro ?url= inválido o ausente")
+    _rate_limit(f"dash-proxy:{_ip_del_cliente(request)}", 3000, 3600)
+
+    target = url.strip()
+    if not _url_tiene_host_publico(target):
+        raise HTTPException(400, "Host no permitido")
+    if not _host_permitido(target):
+        raise HTTPException(403, "Host no permitido")
+
+    try:
+        resp = http_requests.get(
+            target, headers={"User-Agent": HLS_USER_AGENT}, timeout=(8, 20)
+        )
+        resp.raise_for_status()
+        texto = resp.text
+        final_url = resp.url or target
+    except (http_requests.RequestException, ValueError) as exc:
+        print(f"[dash-proxy] upstream fallo: {exc}", flush=True)
+        raise HTTPException(502, "La fuente de video no responde.")
+
+    # Quitar <Location> (empuja al jugador al CDN) y quedarse con el ultimo
+    # <Period> completo.
+    texto = re.sub(r"<Location>.*?</Location>", "", texto, flags=re.S)
+    periodos = re.findall(r"<Period\b.*?</Period>", texto, flags=re.S)
+    if not periodos:
+        raise HTTPException(502, "El manifiesto DASH no trae periodos.")
+    ultimo = periodos[-1]
+
+    corte = texto.find("<Period")
+    if corte < 0:
+        raise HTTPException(502, "El manifiesto DASH no se pudo leer.")
+    cabecera = texto[:corte]
+    fin = cabecera.rfind(">")
+    if fin >= 0:
+        cabecera = cabecera[: fin + 1] + f"\n  <BaseURL>{final_url}</BaseURL>\n"
+
+    salida = cabecera + ultimo + "\n</MPD>\n"
+    return PlainTextResponse(
+        salida,
+        media_type="application/dash+xml",
+        headers={"Cache-Control": "no-store", "Access-Control-Allow-Origin": "*"},
+    )
+
+
 # ==============================
 # CDN LIVE TV (canales con token temporal)
 # ==============================
@@ -5540,6 +5597,9 @@ FREE_ESPN_EVENTOS = [
             "https://threesixtybets.xyz/joshua.jpg",
         ],
         "liga": "Boxeo - PPV",
+        # Datos de la pelea que la pagina pinta bajo el "VS". ESPN NO maneja
+        # este evento (es fijo), asi que salen de aqui.
+        "boxeo": {"asalto_max": 12, "peso": "Peso pesado"},
         "match": ("tyson fury", "joshua"),
         "desde": "2026-12-11T22:00:00Z",
         "hasta": "2026-12-13T06:00:00Z",
@@ -5790,6 +5850,7 @@ def _free_espn_juego_fijo(cfg: dict, ahora):
         "league": cfg.get("liga") or "",
         "_sport": cfg.get("sport") or "boxing",
         "_liga": None,
+        "_boxeo": cfg.get("boxeo") or None,
         "_fijo": True,
         "_apertura": apertura,
         "_cierre": hasta or apertura,
@@ -6044,6 +6105,8 @@ def free_espn_match(request: Request):
         "teams": teams,
         # Estadisticas de la pelea (UFC): {"filas": [{label, home, away}]}.
         "mma": mma,
+        # Boxeo: asaltos pactados y peso (el evento fijo los trae en su config).
+        "boxeo": game.get("_boxeo"),
         # Boxscore EN VIVO (una entrada por equipo, con sus jugadores). Vacio
         # antes del salto inicial: la pagina lo oculta hasta que empieza.
         "boxscore": boxscore,
