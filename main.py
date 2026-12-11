@@ -4438,7 +4438,7 @@ def hls_proxy(request: Request, url: str, referer: str = None):
     )
 
 
-@app.get("/dash-proxy")
+@app.api_route("/dash-proxy", methods=["GET", "HEAD"])
 def dash_proxy(request: Request, url: str):
     """Entrega un MPD DASH con UN SOLO periodo (el ultimo).
 
