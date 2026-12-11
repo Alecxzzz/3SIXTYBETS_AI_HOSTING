@@ -185,6 +185,10 @@ RUTAS_PUBLICAS = {
     # TV_EXIGIR_STREAM=0 (default) deja el proxy abierto pero rate-limited por IP.
     # TV_EXIGIR_STREAM=1 exige sesion (requiere withCredentials en hls.js).
     "/hls-proxy",
+    # /dash-proxy sirve SOLO manifiestos .mpd del partido destacado (mismo
+    # criterio que /hls-proxy: rate limit por IP + hosts publicos). Sin esto el
+    # reproductor DASH del escaparate recibe 401 y se queda en negro.
+    "/dash-proxy",
     # NOTA: /version QUEDA PUBLICO PERO SIN FEATURE FLAGS (solo commit hash).
     #       Evita exponer superficie de ataque via feature flags.
 }
