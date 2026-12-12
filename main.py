@@ -3551,6 +3551,105 @@ def stats_datos_partido(
     return extras
 
 
+@app.get("/stats/resumen")
+def stats_resumen(
+    event_id: str,
+    sport: str = "soccer",
+    league: str = None,
+    user=Depends(get_current_user),
+):
+    """Resumen completo del partido para la pestaña Resumen."""
+    if sport != "soccer":
+        return {"ok": False, "motivo": "sin_cobertura", "detalle": "Solo futbol."}
+    try:
+        detalle = sports.get_game_detail(sport, event_id, league_code=league)
+    except Exception as exc:
+        raise HTTPException(502, f"No se pudo leer el partido: {exc}")
+    equipos = detalle.get("teams") or []
+    home = next((t for t in equipos if t.get("homeAway") == "home"), None)
+    away = next((t for t in equipos if t.get("homeAway") != "home"), None)
+    if not home or not away:
+        return {"ok": False, "motivo": "sin_partido"}
+    fm_id = None
+    extras = {}
+    try:
+        fm_id = fotmob.buscar_partido(home.get("name"), away.get("name"), detalle.get("date"))
+    except Exception as exc:
+        print(f"[stats/resumen] resolver {event_id}: {exc!r}", flush=True)
+    if fm_id:
+        try:
+            extras = fotmob.extras_partido(fm_id, home.get("name") or "", away.get("name") or "") or {}
+        except Exception as exc:
+            print(f"[stats/resumen] extras {fm_id}: {exc!r}", flush=True)
+            extras = {}
+    key_players = detalle.get("key_players", []) or []
+    key_players_out = []
+    for p in key_players[:6]:
+        stats_str = ", ".join(
+            f"{s.get('name','?')}: {s.get('value','-')}"
+            for s in (p.get("stats") or [])[:3]
+        )
+        key_players_out.append({"nombre": p.get("name", ""), "equipo": p.get("equipo", ""), "stats": stats_str})
+    h2h = detalle.get("head_to_head", []) or []
+    h2h_out = []
+    for h in h2h[:5]:
+        ha = h.get("away", {}); hh = h.get("home", {})
+        h2h_out.append({"local": hh.get("name", ""), "visita": ha.get("name", ""), "marcador": f"{hh.get('score', '-')} - {ha.get('score', '-')}", "estado": h.get("status", "")})
+    recientes_out = {}
+    for lado, t in (("home", home), ("away", away)):
+        filas = []
+        for r in (t.get("recent_games", []) or [])[:3]:
+            ra = r.get("away", {}); rh = r.get("home", {})
+            filas.append({"local": rh.get("name", ""), "visita": ra.get("name", ""), "marcador": f"{rh.get('score', '-')} - {ra.get('score', '-')}", "estado": r.get("status", "")})
+        recientes_out[lado] = filas
+    records_out = {}
+    for lado, t in (("home", home), ("away", away)):
+        r = t.get("records_by_type") or {}
+        partes = []
+        if r.get("total"): partes.append(str(r["total"]))
+        if t.get("homeAway") == "home" and r.get("home"): partes.append(f"{r['home']} Local")
+        if t.get("homeAway") == "away":
+            for clave in ("road", "away"):
+                if r.get(clave): partes.append(f"{r[clave]} Visitante"); break
+        records_out[lado] = " · ".join(partes)
+    stats_out = {}
+    for lado, t in (("home", home), ("away", away)):
+        stats_out[lado] = [{"nombre": s.get("name", ""), "valor": s.get("label", "")} for s in (t.get("statistics", []) or [])[:4]]
+    gi = detalle.get("game_info") or {}
+    officials = gi.get("officials") or []
+    analisis_ia = None
+    try:
+        from ai.stats_ia import analizar_partido, stats_configurado
+        if stats_configurado():
+            prompt = f"""Eres 3SIXTYBETS AI, analista deportivo. Analiza este partido y responde UNICAMENTE con las 4 secciones numeradas de abajo, en este orden exacto, sin encabezados extra, sin repetir el titulo, sin asteriscos ni markdown:
+
+1) Momento del partido: una o dos frases sobre como llega cada equipo y quien domina.
+2) Dato clave: la estadistica o el historial que mas pesa (citando numeros concretos).
+3) Jugador destacado: nombre y razon breve (si hay datos).
+4) Pronostico: el resultado deportivo esperado y tu nivel de confianza (alto/medio/bajo), en una sola frase.
+
+PROHIBIDO:
+- No menciones mercados ni terminos de casa de apuestas: nunca digas "empate no apuesta", "DNB", "handicap", "linea", "edge", "O/U", "spread" ni similar.
+- No repitas el titulo "Analisis IA" ni agregues emojis de encabezado.
+- NO cites jugadores que no esten confirmados en el plantel ACTUAL del equipo.
+
+DATOS DEL PARTIDO:
+Partido: {away.get('name', '?')} vs {home.get('name', '?')}"""
+            respuesta = analizar_partido(prompt.split("DATOS DEL PARTIDO:")[0], prompt)
+            if respuesta:
+                analisis_ia = _limpiar_analisis_ia(respuesta)
+    except Exception as exc:
+        print(f"[stats/resumen] analisis IA: {exc!r}", flush=True)
+    return {
+        "ok": True, "fuente": "3SIXTYBETS",
+        "partido": {"local": home.get("name", ""), "visita": away.get("name", ""), "marcador_local": home.get("score", "-"), "marcador_visita": away.get("score", "-"), "estado": detalle.get("status", ""), "fecha": detalle.get("date", ""), "liga": detalle.get("league") or detalle.get("label") or "", "reloj": detalle.get("clock", ""), "periodo": detalle.get("period", ""), "logo_local": home.get("logo", ""), "logo_visita": away.get("logo", "")},
+        "arbitros": [{"nombre": a.get("name", ""), "rol": a.get("role", "Árbitro")} for a in officials],
+        "ficha": {"estadio": gi.get("venue", ""), "ciudad": ", ".join(x for x in (gi.get("city"), gi.get("state")) if x), "asistencia": gi.get("attendance", ""), "tv": [b.get("name", "") for b in (gi.get("broadcasts") or [])], "imagen_estadio": gi.get("image", "")},
+        "insights": extras.get("insights", []), "goleadores": extras.get("goleadores"), "forma": extras.get("forma", []), "arbitro": extras.get("arbitro"),
+        "records": records_out, "recientes": recientes_out, "h2h": h2h_out, "jugadores_clave": key_players_out, "estadisticas": stats_out, "analisis_ia": analisis_ia,
+    }
+
+
 @app.get("/stats/alineacion")
 def stats_alineacion(
     event_id: str,
@@ -3624,15 +3723,48 @@ def stats_alineacion(
         print(f"[stats/alineacion] probable {event_id}: {exc!r}", flush=True)
 
     if not local or not visita:
+        # Ultimo recurso: ni siquiera hay once probable. Se devuelve al menos
+        # la informacion basica del partido con los jugadores clave que ESPN
+        # ya manda, para que la pestaña no quede vacia.
+        key_players = detalle.get("key_players", [])
         return {
-            "ok": False,
-            "motivo": "sin_datos",
-            "detalle": "Todavia no hay alineacion ni historial suficiente para calcularla.",
+            "ok": True,
+            "tipo": "sin_alineacion",
+            "fuente": "ESPN",
+            "tracker": False,
+            "local": {
+                "lado": "home",
+                "equipo": home.get("name"),
+                "equipo_id": home.get("id"),
+                "formacion": "",
+                "titulares": [],
+                "suplentes": [],
+                "bajas": [],
+                "partidos": 0,
+                "parcial": True,
+                "jugadores_clave": [p.get("name") for p in key_players if p.get("equipo") == home.get("name")][:3],
+            },
+            "visita": {
+                "lado": "away",
+                "equipo": away.get("name"),
+                "equipo_id": away.get("id"),
+                "formacion": "",
+                "titulares": [],
+                "suplentes": [],
+                "bajas": [],
+                "partidos": 0,
+                "parcial": True,
+                "jugadores_clave": [p.get("name") for p in key_players if p.get("equipo") == away.get("name")][:3],
+            },
+            "aviso": "Todavia no hay alineacion ni once probable disponible. Se mostrara cuando se publique.",
         }
 
     # El once probable pasa por la misma validacion: equipo_id() puede resolver
     # un homonimo de otro pais (ej. "Atlanta" -> Atlanta United de la MLS).
-    if not fotmob.mismo_partido(
+    # Cuando los datos son parciales (once probable incompleto), se omite la
+    # validacion estricta para no tirar datos utiles.
+    es_parcial = local.get("parcial") or visita.get("parcial")
+    if not es_parcial and not fotmob.mismo_partido(
         home.get("name"), away.get("name"),
         local.get("equipo"), visita.get("equipo"),
     ):
@@ -3658,13 +3790,18 @@ def stats_alineacion(
         except Exception:
             hay_tracker = False
 
+    aviso = None
+    if local.get("parcial") or visita.get("parcial"):
+        aviso = "Once probable parcial: faltan titulares por confirmar. Se actualizara cuando salga la alineacion oficial."
+
     return {
         "ok": True,
-        "tipo": "probable",
+        "tipo": "probable" if not (local.get("parcial") or visita.get("parcial")) else "probable_parcial",
         "fuente": "FotMob",
         "tracker": hay_tracker,
         "local": local,
         "visita": visita,
+        "aviso": aviso,
     }
 
 
@@ -3969,6 +4106,10 @@ PROHIBIDO:
   apuesta", "DNB", "handicap", "linea", "edge", "O/U", "spread" ni similar.
 - No repitas el titulo "Analisis IA" ni agregues emojis de encabezado.
 - No inventes datos que no esten en la informacion del partido.
+- NO cites jugadores que no esten confirmados en el plantel ACTUAL del equipo.
+  Si un jugador ya fue transferido o se retiro (ej: Busquets ya no esta en el
+  Barcelona), no lo mentions como jugador destacado ni cites sus estadisticas.
+  Usa solo datos de la temporada 2026 actual.
 
 DATOS DEL PARTIDO:
 {contexto}

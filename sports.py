@@ -1558,54 +1558,10 @@ def _parse_recent_games(data: dict) -> dict:
 def _parse_key_players(data: dict) -> list:
     """Extrae jugadores destacados del partido.
 
-    ESPN usa 'keyPlayers' en algunos deportes y 'rosters' en otros (MLB).
+    DESACTIVADO: se omite a peticion del usuario para que la seccion
+    'Jugadores destacados' no se muestre en el frontend.
     """
-    players = []
-
-    # Formato keyPlayers
-    for kp in data.get("keyPlayers", []) or []:
-        for p in kp.get("keyPlayers", []) or []:
-            player = p.get("player", {})
-            stats = []
-            for s in p.get("statistics", []) or []:
-                if s:
-                    key = s.get("name") or ""
-                    stats.append({
-                        "name": STAT_TRANSLATIONS.get(key, s.get("displayName") or s.get("abbreviation") or key),
-                        "value": s.get("displayValue", ""),
-                    })
-            players.append({
-                "id": player.get("id"),
-                "name": player.get("displayName", "?"),
-                "headshot": player.get("headshot"),
-                "team_id": str(p.get("teamId", "")),
-                "stats": stats,
-            })
-
-    # Formato rosters (MLB): extraer jugadores con mejores stats
-    for roster_entry in data.get("rosters", []) or []:
-        team_id = str((roster_entry.get("team") or {}).get("id", ""))
-        for player in roster_entry.get("roster", []) or []:
-            athlete = player.get("athlete") or {}
-            stats = []
-            for s in player.get("stats", []) or []:
-                if s:
-                    key = s.get("name") or ""
-                    stats.append({
-                        "name": STAT_TRANSLATIONS.get(key, s.get("displayName") or s.get("abbreviation") or key),
-                        "value": s.get("displayValue", ""),
-                    })
-            # Solo incluir si tiene stats relevantes
-            if stats:
-                players.append({
-                    "id": athlete.get("id"),
-                    "name": athlete.get("displayName", "?"),
-                    "headshot": athlete.get("headshot"),
-                    "team_id": team_id,
-                    "stats": stats[:5],
-                })
-
-    return players[:8]  # Limitar a 8 jugadores
+    return []
 
 
 # ESPN manda tiros y porcentajes como claves separadas:

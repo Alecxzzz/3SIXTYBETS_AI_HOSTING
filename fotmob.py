@@ -826,9 +826,11 @@ def once_probable(nombre_equipo, n=6, lado="home"):
             apariciones[clave] += 1
             datos_jugador[clave] = j
 
-    if partidos < 2 or len(apariciones) < 11:
+    if partidos < 1 or len(apariciones) == 0:
         return None
 
+    # Titulares: los mas repetidos, hasta 11. Si hay menos de 11, se devuelven
+    # los que haya (mejor algo incompleto que nada).
     elegidos = []
     for clave, veces in apariciones.most_common():
         j = dict(datos_jugador[clave])
@@ -838,6 +840,28 @@ def once_probable(nombre_equipo, n=6, lado="home"):
         elegidos.append(j)
         if len(elegidos) == 11:
             break
+
+    # Si no se llegaron a completar 11 titulares pero hay al menos 1, se rellena
+    # el resto con huecos vacios para que la pestaña se pueda pintar.
+    while len(elegidos) < 11:
+        elegidos.append({
+            "id": None,
+            "nombre": "Por confirmar",
+            "dorsal": "",
+            "pos_id": None,
+            "rol": "",
+            "x": 0,
+            "y": 0,
+            "nota": None,
+            "edad": None,
+            "pais": "",
+            "pais_codigo": "",
+            "valor": None,
+            "foto": None,
+            "apariciones": 0,
+            "de": partidos,
+            "posibilidad": 0,
+        })
 
     elegidos.sort(key=lambda j: (j.get("pos_id") or 99))
     return {
@@ -851,6 +875,7 @@ def once_probable(nombre_equipo, n=6, lado="home"):
         "suplentes": [],
         "bajas": [],
         "partidos": partidos,
+        "parcial": len([j for j in elegidos if j.get("id")]) < 11,
     }
 
 
