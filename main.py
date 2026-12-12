@@ -5613,6 +5613,19 @@ FREE_ESPN_EVENTOS = [
         ],
     },
     {
+        # NBA: San Antonio Spurs vs Boston Celtics (partido secundario que se
+        # muestra debajo de la pelea de boxeo). Señal de gooz 62367.
+        "sport": "nba",
+        "match": ("spurs", "celtics"),
+        "opciones": [
+            {
+                "label": "STREAM 1",
+                "url": "https://chatgpt.hereisman.net/playlist/62367/load-playlist",
+                "embed": False,
+            },
+        ],
+    },
+    {
         # LaLiga: Real Madrid vs Alavés (2026-11-28 20:00Z, en juego).
         # OJO: ESPN lo publica como "Real Madrid vs Alavés" (Madrid local).
         "match": ("real madrid", "alaves"),
@@ -5947,6 +5960,40 @@ def _free_espn_buscar_partido(ahora=None):
     return max(candidatos, key=lambda c: c[3])[1]
 
 
+def _free_espn_buscar_por_tokens(tokens):
+    """Busca en ESPN el partido cuyos tokens coinciden (ignora ventanas).
+
+    Se usa para partidos secundarios que se muestran ademas del destacado
+    (ej. Spurs vs Celtics debajo de la pelea de boxeo).
+    """
+    from datetime import datetime, timezone
+
+    toks = [_sin_acentos(t) for t in (tokens or ())]
+    for cfg in FREE_ESPN_EVENTOS:
+        if cfg.get("fijo"):
+            continue
+        cfg_tokens = _free_espn_tokens(cfg)
+        if not all(t in cfg_tokens for t in toks):
+            continue
+        deporte = cfg.get("sport") or FREE_ESPN_SPORT
+        liga = cfg.get("league") or (FREE_ESPN_LEAGUE if deporte == "soccer" else None)
+        try:
+            agenda = _free_espn_agenda(deporte, liga)
+        except Exception:
+            agenda = []
+        for g in agenda:
+            home = (g.get("home") or {}).get("name") or ""
+            away = (g.get("away") or {}).get("name") or ""
+            titulo = g.get("name") or ""
+            if (all(t in _sin_acentos(f"{home} {away}") for t in toks)
+                    or all(t in _sin_acentos(titulo) for t in toks)):
+                juego = dict(g)
+                juego["_sport"] = deporte
+                juego["_liga"] = liga
+                return juego
+    return None
+
+
 def _free_espn_ventana(game: dict):
     """Devuelve (apertura, cierre) de la ventana gratis como datetimes UTC."""
     from datetime import datetime, timedelta, timezone
@@ -6007,19 +6054,8 @@ def _free_espn_cuartos(linescores) -> list:
     return salida
 
 
-@app.get("/tv-live/match")
-def free_espn_match(request: Request):
-    """Partido destacado + marcador + estadisticas (publico, sin registro)."""
-    # Endpoint publico y sin login: el limite evita que un scraper lo martille
-    # (la pagina lo pide cada 30 s, asi que 240/hora cubren varias visitas).
-    _rate_limit(f"tv-match:{_ip_del_cliente(request)}", 240, 3600)
-    game = _free_espn_buscar_partido()
-    if not game:
-        return {
-            "disponible": False,
-            "motivo": "El partido destacado no esta en la agenda de hoy.",
-        }
-
+def _free_espn_respuesta(game):
+    """Construye la respuesta /tv-live/match para un game ya elegido."""
     from datetime import datetime, timezone
 
     apertura, cierre = _free_espn_ventana(game)
@@ -6033,9 +6069,6 @@ def free_espn_match(request: Request):
             import sports
             detail = sports.get_game_detail(game.get("_sport") or FREE_ESPN_SPORT, str(game.get("id"))) or {}
         except Exception as exc:
-            # ESPN temporalmente no disponible: devolver mensaje claro en lugar de
-            # lista de equipos vacia (que hace que el reproductor quede en
-            # "estadisticas cargando" sin nunca pintar nada).
             print(f"[match] ESPN stats no disponibles: {exc!r}", flush=True)
             detail = {"error": "ESPN temporalmente no disponible", "teams": []}
 
@@ -6045,8 +6078,6 @@ def free_espn_match(request: Request):
         base = base_equipos[indice] if len(base_equipos) > indice else None
         stats = (base or {}).get("statistics") or []
         teams.append({
-            # id/abbr/homeAway/linescores los usa la pagina para pintar los
-            # CUARTOS (Q1, Q2...) y para ordenar el boxscore como en la ficha.
             "id": str((base or {}).get("id") or equipo.get("id") or ""),
             "abbr": (base or {}).get("abbr") or "",
             "short_name": (base or {}).get("short_name") or "",
@@ -6057,25 +6088,20 @@ def free_espn_match(request: Request):
             "score": (base or {}).get("score") if base is not None else equipo.get("score"),
             "winner": (base or {}).get("winner") if base is not None else equipo.get("winner"),
             "statistics": stats,
-            # Record ("24-6-0"): en UFC es el dato que se pinta bajo el nombre.
             "record": equipo.get("record"),
             "linescores": _free_espn_cuartos((base or {}).get("linescores")),
         })
 
-    # Estado real del partido (el del detalle manda sobre el del scoreboard):
-    # la caja y los cuartos SOLO existen con el partido ya iniciado.
     estado_partido = str(detail.get("state") or game.get("state") or "").lower()
     iniciado = estado_partido in ("in", "post")
     boxscore = (detail.get("players_box") or []) if iniciado else []
 
-    # UFC no tiene boxscore por jugador: los golpes, takedowns y control de la
-    # pelea salen de la API core de ESPN y se anexan solo si hay datos.
     mma = {}
     if (game.get("_sport") or FREE_ESPN_SPORT) == "mma":
         try:
             import sports
             mma = sports.get_mma_stats(str(game.get("id")))
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             print(f"[match] stats MMA no disponibles: {exc!r}", flush=True)
 
     dentro_ventana = (apertura <= ahora <= cierre) and game.get("state") != "post"
@@ -6093,17 +6119,11 @@ def free_espn_match(request: Request):
         "periodo": detail.get("period"),
         "liga": detail.get("league") or game.get("league") or "LaLiga",
         "event_id": str(game.get("id")),
-        # Deporte y codigo de liga ESPN del evento: /espn-gratis los usa para
-        # pedir la alineacion, las estadisticas y el tracker de FotMob.
         "sport": game.get("_sport") or FREE_ESPN_SPORT,
         "league_code": game.get("_liga"),
         "teams": teams,
-        # Estadisticas de la pelea (UFC): {"filas": [{label, home, away}]}.
         "mma": mma,
-        # Boxeo: asaltos pactados y peso (el evento fijo los trae en su config).
         "boxeo": game.get("_boxeo"),
-        # Boxscore EN VIVO (una entrada por equipo, con sus jugadores). Vacio
-        # antes del salto inicial: la pagina lo oculta hasta que empieza.
         "boxscore": boxscore,
         "suscripcion": {
             "boton_texto": "SUSCRIBETE - Todo el futbol en vivo",
@@ -6112,6 +6132,80 @@ def free_espn_match(request: Request):
             "planes": get_pagadito_plans(),
         },
     }
+
+
+@app.get("/tv-live/match")
+def free_espn_match(request: Request):
+    """Partido destacado + marcador + estadisticas (publico, sin registro)."""
+    # Endpoint publico y sin login: el limite evita que un scraper lo martille
+    # (la pagina lo pide cada 30 s, asi que 240/hora cubren varias visitas).
+    _rate_limit(f"tv-match:{_ip_del_cliente(request)}", 240, 3600)
+    game = _free_espn_buscar_partido()
+    if not game:
+        return {
+            "disponible": False,
+            "motivo": "El partido destacado no esta en la agenda de hoy.",
+        }
+    return _free_espn_respuesta(game)
+
+
+@app.get("/tv-live/match-spurs")
+def free_espn_match_spurs(request: Request):
+    """Partido secundario Spurs vs Celtics + marcador + boxscore."""
+    _rate_limit(f"tv-match-spurs:{_ip_del_cliente(request)}", 240, 3600)
+    game = _free_espn_buscar_por_tokens(("spurs", "celtics"))
+    if not game:
+        return {
+            "disponible": False,
+            "motivo": "Spurs vs Celtics no esta en la agenda ahora.",
+        }
+    return _free_espn_respuesta(game)
+
+
+@app.get("/tv-live/stream-spurs")
+def free_espn_stream_spurs(request: Request):
+    """Señales del partido secundario Spurs vs Celtics."""
+    from datetime import datetime, timezone
+
+    _rate_limit(f"tv-stream-spurs:{_ip_del_cliente(request)}", 60, 3600)
+
+    game = _free_espn_buscar_por_tokens(("spurs", "celtics"))
+    if not game:
+        return {"disponible": False, "opciones": [], "motivo": "Spurs vs Celtics no esta en la agenda ahora."}
+
+    apertura, cierre = _free_espn_ventana(game)
+    ahora = datetime.now(timezone.utc)
+    if ahora < apertura:
+        segundos = int((apertura - ahora).total_seconds())
+        raise HTTPException(403, f"El acceso abre en {segundos // 60} minutos.")
+    if game.get("state") == "post":
+        raise HTTPException(403, "El partido ya termino.")
+    if ahora > cierre:
+        raise HTTPException(403, "El acceso gratuito termino.")
+
+    proxy_base = _proxy_base(request)
+    opciones = []
+    for o in _free_espn_opciones_de(game.get("name") or ""):
+        if o.get("embed"):
+            opciones.append({"label": o["label"], "url": o["url"], "embed": True})
+        elif _free_espn_es_dash(o["url"]):
+            item = {"label": o["label"], "url": o["url"], "dash": True}
+            clave = (o.get("clearkey") or "").strip()
+            if ":" in clave:
+                kid, _, key = clave.partition(":")
+                item["drm"] = {"type": "clearkey", "kid": kid.strip().lower(), "key": key.strip().lower()}
+            opciones.append(item)
+        elif o.get("directo"):
+            opciones.append({"label": o["label"], "url": o["url"], "directo": True})
+        else:
+            opciones.append({
+                "label": o["label"],
+                "url": _wrap(o["url"], proxy_base, o.get("referer") or None),
+            })
+    respuesta = _free_espn_payload(opciones, cierre)
+    if not opciones:
+        respuesta["motivo"] = "Sin señales para este partido."
+    return respuesta
 
 
 def _free_espn_stats_partido():
