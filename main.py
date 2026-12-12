@@ -5607,13 +5607,10 @@ FREE_ESPN_EVENTOS = [
         "match": ("tyson fury", "joshua"),
         "desde": "2026-12-11T22:00:00Z",
         "hasta": "2026-12-13T06:00:00Z",
-        # SIN SEÑALES: la pelea es exclusiva de Netflix y las dos cadenas que se
-        # usaron (TNT SPORTS y TNT SPORTS 2) pasaban otros deportes. Con
-        # "sin_senal" la pagina muestra el aviso en vez de un video ajeno.
-        "sin_senal": (
-            "Esta pelea se transmite solo por Netflix. "
-            "Aquí se muestran la ficha y los datos del combate."
-        ),
+        "opciones": [
+            {"label": "SEÑAL 1", "url": "https://chatgpt.hereisman.net/playlist/62350/load-playlist-multi", "embed": False},
+            {"label": "SEÑAL 2", "url": "https://chatgpt.hereisman.net/playlist/62352/load-playlist", "embed": False},
+        ],
     },
     {
         # LaLiga: Real Madrid vs Alavés (2026-11-28 20:00Z, en juego).
