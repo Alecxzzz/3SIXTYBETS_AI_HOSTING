@@ -5607,20 +5607,13 @@ FREE_ESPN_EVENTOS = [
         "match": ("tyson fury", "joshua"),
         "desde": "2026-12-11T22:00:00Z",
         "hasta": "2026-12-13T06:00:00Z",
-        "opciones": [
-            {
-                "label": "TNT SPORTS",
-                "url": "https://otte.cache.aiv-cdn.net/bom-nitro/live/clients/dash/enc/9v8cttmhcw/out/v1/df4c5196e3d74e7d8f484fc25d9034f1/cenc.mpd",
-                "clearkey": "a49085f8da5e65af1efff0edac830b1f:4659bc58a85c062e3fe0c039a446fe47",
-                "embed": False,
-            },
-            {
-                "label": "TNT SPORTS 2",
-                "url": "https://otte.cache.aiv-cdn.net/bom-nitro/live/clients/dash/enc/dev1hjwzh9/out/v1/a5f0ee7ad7b24906b14f43bebbbe4678/cenc.mpd",
-                "clearkey": "cc91508324ce9dcaf425a43d58f1d9d4:643e5474d9edd87c7d9091c8c97994ca",
-                "embed": False,
-            },
-        ],
+        # SIN SEÑALES: la pelea es exclusiva de Netflix y las dos cadenas que se
+        # usaron (TNT SPORTS y TNT SPORTS 2) pasaban otros deportes. Con
+        # "sin_senal" la pagina muestra el aviso en vez de un video ajeno.
+        "sin_senal": (
+            "Esta pelea se transmite solo por Netflix. "
+            "Aquí se muestran la ficha y los datos del combate."
+        ),
     },
     {
         # LaLiga: Real Madrid vs Alavés (2026-11-28 20:00Z, en juego).
@@ -5855,6 +5848,7 @@ def _free_espn_juego_fijo(cfg: dict, ahora):
         "_sport": cfg.get("sport") or "boxing",
         "_liga": None,
         "_boxeo": cfg.get("boxeo") or None,
+        "_sin_senal": cfg.get("sin_senal") or None,
         "_fijo": True,
         "_apertura": apertura,
         "_cierre": hasta or apertura,
@@ -6282,7 +6276,12 @@ def free_espn_stream(request: Request):
                     "label": o["label"],
                     "url": _wrap(o["url"], proxy_base, o.get("referer") or None),
                 })
-        return _free_espn_payload(opciones, cierre)
+        respuesta = _free_espn_payload(opciones, cierre)
+        # Evento sin señales (boxeo exclusivo de Netflix): la pagina pinta el
+        # motivo en vez de un reproductor con contenido de otra cadena.
+        if not opciones and (game or {}).get("_sin_senal"):
+            respuesta["motivo"] = (game or {}).get("_sin_senal")
+        return respuesta
 
     # --- Candidatos (en orden de preferencia) ---
     candidatos = [
