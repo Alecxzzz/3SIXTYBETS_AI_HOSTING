@@ -3650,6 +3650,152 @@ Partido: {away.get('name', '?')} vs {home.get('name', '?')}"""
     }
 
 
+def _linea_espn(pos):
+    """Linea tactica (0=POR,1=DEF,2=MED,3=DEL) desde la abreviatura de ESPN."""
+    p = str(pos or "").upper()
+    if p in ("G", "GK", "POR", "PORTERO"):
+        return 0
+    if "M" in p:  # CM, CDM, DM, RM, LM, AM...
+        return 2
+    if "F" in p or p in ("ST", "SS"):  # F, RF, LF, CF, ST...
+        return 3
+    if "D" in p or "B" in p:  # D, RB, LB, CB, CD, WB...
+        return 1
+    return 2
+
+
+_ROLES_ESPN = ["Portero", "Defensa", "Mediocampista", "Delantero"]
+_X_LINEA_ESPN = [0.04, 0.28, 0.55, 0.82]
+
+
+def _jugador_espn(j, grupo=None, x=0.0, y=0.0):
+    pos = str(j.get("pos") or "")
+    g = _linea_espn(pos) if grupo is None else grupo
+    rol = "Suplente" if pos.upper() == "SUB" else _ROLES_ESPN[g]
+    return {
+        "id": j.get("id"),
+        "nombre": j.get("nombre") or "?",
+        "dorsal": j.get("dorsal") or "",
+        "pos_id": j.get("orden"),
+        "rol": rol,
+        "posicion": pos,
+        "x": round(float(x), 4),
+        "y": round(float(y), 4),
+        "nota": None,
+        "posibilidad": None,
+        "edad": None,
+        "pais": "",
+        "pais_codigo": "",
+        "valor": None,
+        "foto": j.get("foto"),
+    }
+
+
+def _equipo_espn(entrada, equipo, lado, lesiones):
+    """Mapea una entrada de `detalle.lineups` (ESPN) al shape del frontend.
+
+    ESPN no da coordenadas: se derivan de la posicion (linea = x) y del
+    lateral (izquierda/centro/derecha = y), igual que el layout de FotMob.
+    """
+    grupos = {0: [], 1: [], 2: [], 3: []}
+    for j in entrada.get("titulares") or []:
+        grupos[_linea_espn(j.get("pos"))].append(j)
+
+    def _lateral(j):
+        p = str(j.get("pos") or "").upper()
+        return 0 if "L" in p else (2 if "R" in p else 1)
+
+    titulares = []
+    for g in range(4):
+        fila = sorted(grupos[g], key=lambda j: (_lateral(j), j.get("orden") or 99))
+        n = len(fila)
+        for i, j in enumerate(fila):
+            y = 0.5 if n == 1 else 0.08 + 0.84 * i / (n - 1)
+            titulares.append(_jugador_espn(j, g, _X_LINEA_ESPN[g], y))
+
+    suplentes = [_jugador_espn(j) for j in (entrada.get("suplentes") or [])]
+    bajas = [
+        {
+            "nombre": les.get("jugador") or "?",
+            "foto": les.get("foto"),
+            "motivo": les.get("estado") or "",
+            "tipo": les.get("estado") or "Lesión",
+            "regreso": les.get("vuelta") or "",
+            "regreso_fecha": "",
+            "rol": "",
+        }
+        for les in lesiones
+    ]
+    return {
+        "lado": lado,
+        "equipo": equipo.get("name") or entrada.get("equipo") or "",
+        "equipo_id": str(equipo.get("id") or entrada.get("equipo_id") or ""),
+        "formacion": entrada.get("formacion") or "",
+        "nota": None,
+        "entrenador": "",
+        "titulares": titulares,
+        "suplentes": suplentes,
+        "bajas": bajas,
+        "partidos": 0,
+        "parcial": False,
+    }
+
+
+def _alineacion_espn(detalle, home, away):
+    """Alineacion desde ESPN (detalle["lineups"]), en el shape del frontend.
+
+    Respaldo cuando FotMob no responde (p. ej. 401): si el partido ya se
+    juega/termino el XI es OFICIAL; si aun no empieza se devuelve como
+    PROBABLE, nunca como oficial. Exige XI casi completo de ambos equipos.
+    """
+    lineups = detalle.get("lineups") or []
+
+    def _buscar(lado, eq):
+        for e in lineups:
+            if e.get("lado") == lado:
+                return e
+        for e in lineups:
+            if str(e.get("equipo_id") or "") == str(eq.get("id") or "") and eq.get("id"):
+                return e
+        return None
+
+    el, ev = _buscar("home", home), _buscar("away", away)
+    if not el or not ev:
+        return None
+    if len(el.get("titulares") or []) < 8 or len(ev.get("titulares") or []) < 8:
+        return None
+
+    lesiones = detalle.get("injuries") or []
+    oficial = detalle.get("state") in ("in", "post")
+    eventos = []
+    if oficial:
+        # Goles segun ESPN, para pintar el balón sobre quien anoto. Las
+        # asistencias no vienen por jugador en el roster: no se inventan.
+        for entrada in (el, ev):
+            for j in entrada.get("titulares") or []:
+                if (j.get("goles") or 0) > 0:
+                    eventos.append({
+                        "tipo": "Goal",
+                        "jugador_id": j.get("id"),
+                        "asistente_id": None,
+                        "propio": False,
+                        "minuto": "",
+                    })
+
+    return {
+        "ok": True,
+        "tipo": "oficial" if oficial else "probable",
+        "fuente": "ESPN",
+        "tracker": False,
+        "local": _equipo_espn(el, home, "home", [l for l in lesiones if l.get("equipo") == home.get("name")]),
+        "visita": _equipo_espn(ev, away, "away", [l for l in lesiones if l.get("equipo") == away.get("name")]),
+        "eventos": eventos,
+        "stats_jugador": {},
+        "aviso": None if oficial else "Once probable según ESPN. La alineación oficial se confirmará cuando se publique.",
+    }
+
+
+
 @app.get("/stats/alineacion")
 def stats_alineacion(
     event_id: str,
@@ -3676,6 +3822,16 @@ def stats_alineacion(
     away = next((t for t in equipos if t.get("homeAway") != "home"), None)
     if not home or not away:
         raise HTTPException(404, "El partido no tiene equipos identificables.")
+
+    # Respaldo ESPN: FotMob devuelve 401 de forma intermitente y sin esto la
+    # pestaña quedaba en una cancha vacia etiquetada como "oficial". Se
+    # calcula ya, pero solo se sirve si FotMob no da la oficial (que trae
+    # notas, fotos y tracker): ver mas abajo.
+    respaldo_espn = None
+    try:
+        respaldo_espn = _alineacion_espn(detalle, home, away)
+    except Exception as exc:
+        print(f"[stats/alineacion] respaldo ESPN {event_id}: {exc!r}", flush=True)
 
     fm_id = None
     try:
@@ -3714,6 +3870,12 @@ def stats_alineacion(
                 flush=True,
             )
 
+    # FotMob no dio la oficial: si ESPN ya publica el XI de un partido en
+    # curso/terminado, ese es OFICIAL y se sirve tal cual (sin esperar al
+    # once probable de FotMob, que ademas suele fallar junto con la oficial).
+    if respaldo_espn and respaldo_espn["tipo"] == "oficial":
+        return respaldo_espn
+
     # Sin alineacion oficial: se calcula el once probable de cada equipo
     local = visita = None
     try:
@@ -3723,6 +3885,10 @@ def stats_alineacion(
         print(f"[stats/alineacion] probable {event_id}: {exc!r}", flush=True)
 
     if not local or not visita:
+        # FotMob no resolvio ningun XI: se usa el probable de ESPN (si lo hay)
+        # en vez de la cancha vacia. Solo si tampoco existe se cae al stub.
+        if respaldo_espn:
+            return respaldo_espn
         # Ultimo recurso: ni siquiera hay once probable. Se devuelve al menos
         # la informacion basica del partido con los jugadores clave que ESPN
         # ya manda, para que la pestaña no quede vacia.
