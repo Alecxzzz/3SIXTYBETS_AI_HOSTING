@@ -4337,7 +4337,66 @@ _LINEMATE_LOGO = {
 }
 
 
-def _linemate_logo(liga: str, codigo) -> str:
+# Logo del equipo: se buscan los equipos de ESPN para la liga (nombre, apodo y
+# abreviatura -> logo). Los codigos de Linemate no siempre coinciden con los de
+# ESPN (ej. NOP vs no), por eso se busca por nombre antes que armar la URL.
+_LINEMATE_ESPN_TEAMS = {
+    "nba": "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams",
+    "nfl": "https://site.api.espn.com/apis/site/v2/sports/football/nfl/teams",
+}
+_LINEMATE_LOGO_CACHE = {}
+
+
+def _linemate_logos(liga: str) -> dict:
+    liga = str(liga or "").lower()
+    url = _LINEMATE_ESPN_TEAMS.get(liga)
+    if not url:
+        return {}
+    ahora = time.time()
+    guardado = _LINEMATE_LOGO_CACHE.get(liga)
+    if guardado and ahora - guardado[0] < 6 * 3600:
+        return guardado[1]
+    mapa = {}
+    try:
+        import requests as _requests
+        r = _requests.get(url, timeout=10)
+        r.raise_for_status()
+        deportes = r.json().get("sports") or [{}]
+        ligas = (deportes[0] or {}).get("leagues") or [{}]
+        equipos = (ligas[0] or {}).get("teams") or []
+        for it in equipos:
+            team = it.get("team") or {}
+            logos = team.get("logos") or []
+            logo = (logos[0] or {}).get("href") if logos and isinstance(logos[0], dict) else ""
+            if not logo:
+                continue
+            claves = (
+                team.get("abbreviation"), team.get("displayName"), team.get("name"),
+                team.get("shortDisplayName"), team.get("nickname"), team.get("location"),
+            )
+            for clave in claves:
+                if clave:
+                    mapa[str(clave).strip().lower()] = logo
+    except Exception:
+        if guardado:
+            return guardado[1]
+        return {}
+    if mapa:
+        _LINEMATE_LOGO_CACHE[liga] = (ahora, mapa)
+    return mapa
+
+
+def _linemate_logo(liga: str, nombre, codigo, logos=None) -> str:
+    tabla = logos if logos is not None else _linemate_logos(liga)
+    for clave in (codigo, nombre):
+        k = str(clave or "").strip().lower()
+        if k and k in tabla:
+            return tabla[k]
+    k = str(nombre or "").strip().lower()
+    if k:
+        for nombre_espn, url in tabla.items():
+            if k in nombre_espn:
+                return url
     tpl = _LINEMATE_LOGO.get(str(liga or "").lower())
     code = str(codigo or "").strip().lower()
     return (tpl % code) if (tpl and code) else ""
@@ -4402,6 +4461,7 @@ def _linemate_parlays_liga(liga: str, limite: int = _LINEMATE_LIMITE) -> list:
         if guardado:
             return guardado[1]
         return []
+    logos_liga = _linemate_logos(liga)
     parlays = []
     for it in (crudo or [])[:limite]:
         if not isinstance(it, dict):
@@ -4439,12 +4499,12 @@ def _linemate_parlays_liga(liga: str, limite: int = _LINEMATE_LIMITE) -> list:
             "local": {
                 "nombre": casa.get("name") or "",
                 "codigo": casa.get("code") or "",
-                "logo": _linemate_logo(liga, casa.get("code")),
+                "logo": _linemate_logo(liga, casa.get("name"), casa.get("code"), logos_liga),
             },
             "visitante": {
                 "nombre": visita.get("name") or "",
                 "codigo": visita.get("code") or "",
-                "logo": _linemate_logo(liga, visita.get("code")),
+                "logo": _linemate_logo(liga, visita.get("name"), visita.get("code"), logos_liga),
             },
             "inicio": it.get("timestamp") or "",
             "senales": senales,
