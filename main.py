@@ -6569,9 +6569,55 @@ def _lm_limpiar_item(it: dict, casa_pref: str = "caesars") -> dict:
     }
 
 
+def _lm_juegos(liga: str) -> list:
+    """Proximos partidos de la liga con sus lineas (moneyline, spread, total)."""
+    try:
+        r = http_requests.get(
+            "https://api.linemate.io/api/%s/v3/games/upcoming?recordType=all&format=default" % liga,
+            headers={
+                "Origin": "https://linemate.io",
+                "Referer": "https://linemate.io/",
+                "User-Agent": "Mozilla/5.0",
+            },
+            timeout=12,
+        )
+        r.raise_for_status()
+        lista = r.json()
+    except Exception:
+        return []
+    juegos = []
+    for g in (lista or [])[:8]:
+        if not isinstance(g, dict):
+            continue
+        casa = g.get("homeTeamData") or {}
+        visita = g.get("awayTeamData") or {}
+        hl = casa.get("info") or {}
+        al = visita.get("info") or {}
+        oh = casa.get("odds") or {}
+        oa = visita.get("odds") or {}
+        ml_h = (((oh.get("lines") or {}).get("american") or {}).get("moneyLine"))
+        ml_a = (((oa.get("lines") or {}).get("american") or {}).get("moneyLine"))
+        juegos.append({
+            "id": g.get("id") or "",
+            "inicio": g.get("timestamp") or "",
+            "estado": g.get("status") or "",
+            "local": {"nombre": hl.get("name") or "", "ciudad": hl.get("city") or "", "codigo": hl.get("code") or g.get("homeTeamCode") or ""},
+            "visitante": {"nombre": al.get("name") or "", "ciudad": al.get("city") or "", "codigo": al.get("code") or g.get("awayTeamCode") or ""},
+            "recinto": (g.get("venue") or {}).get("name") or "",
+            "ciudad": (g.get("venue") or {}).get("city") or "",
+            "spread": oh.get("spread"),
+            "total": oh.get("total"),
+            "ml_local": ml_h,
+            "ml_visitante": ml_a,
+            "forma_local": casa.get("winPercentage"),
+            "forma_visitante": visita.get("winPercentage"),
+        })
+    return [j for j in juegos if j["id"]]
+
+
 @app.get("/linemate")
 def free_espn_linemate(request: Request, liga: str = "nba"):
-    """Tendencias y cuotas de Linemate (publico, cacheado, sin login)."""
+    """Tendencias, cuotas y partidos de Linemate (publico, cacheado, sin login)."""
     _rate_limit(f"tv-linemate:{_ip_del_cliente(request)}", 240, 3600)
     liga = (liga or "nba").strip().lower()
     if not re.fullmatch(r"[a-z0-9_-]{2,20}", liga):
@@ -6611,13 +6657,15 @@ def free_espn_linemate(request: Request, liga: str = "nba"):
             items = [x for x in items if x["id"]]
             if items:
                 grupos.append({"titulo": titulo, "items": items})
+    juegos = _lm_juegos(liga)
     respuesta = {
-        "ok": bool(grupos),
+        "ok": bool(grupos or juegos),
         "liga": liga,
         "actualizado": datetime.utcnow().isoformat() + "Z",
         "grupos": grupos,
+        "juegos": juegos,
     }
-    if grupos:
+    if grupos or juegos:
         _LM_CACHE[liga] = (ahora, respuesta)
     return respuesta
 

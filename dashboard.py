@@ -4241,6 +4241,122 @@ def revisar_picks_hoy(corregir: bool = False) -> dict:
     return {"revisados": revisados, "sospechosos": sospechosos, "en_vivo": en_vivo}
 
 
+# --- Parlays de Linemate (API no oficial) ---
+# Se envian JUNTO al resumen del dashboard (misma respuesta /dashboard) para
+# que el frontend no haga otra peticion. Cache propia de 5 min: el resumen se
+# refresca cada 60 s y no queremos golpear api.linemate.io en cada refresco.
+_LINEMATE_PARLAYS_CACHE = {}
+_LINEMATE_PARLAYS_TTL = 300
+_LINEMATE_LIGAS = ("nba", "nfl")
+_LINEMATE_LIMITE = 6
+
+
+def _linemate_parlay_leg(leg: dict) -> dict:
+    """Reduce una pata (leg) de parlay de Linemate a campos simples."""
+    player = leg.get("player") or {}
+    team = leg.get("team") or {}
+    rival = leg.get("opposingTeam") or {}
+    market = leg.get("market") or {}
+    lado = leg.get("outcome") or ""
+    books = market.get("books") or {}
+    casa, sel = None, None
+    orden = ["caesars"] + [b for b in books if b != "caesars"]
+    for nombre in orden:
+        datos = books.get(nombre)
+        if isinstance(datos, dict) and isinstance(datos.get(lado), dict):
+            actual_candidato = (datos.get(lado) or {}).get("current") or {}
+            if actual_candidato.get("odds") or casa is None:
+                casa, sel = nombre, datos[lado]
+                if actual_candidato.get("odds"):
+                    break
+    actual = (sel or {}).get("current") or {}
+    odds = actual.get("odds") or {}
+    return {
+        "jugador": player.get("fullName") or "",
+        "equipo": team.get("code") or team.get("name") or "",
+        "rival": rival.get("code") or rival.get("name") or "",
+        "mercado": market.get("name") or "",
+        "linea": leg.get("line") if leg.get("line") is not None else actual.get("value"),
+        "linea_actual": actual.get("value"),
+        "lado": lado,
+        "cuota": odds.get("american"),
+        "cuota_decimal": odds.get("decimal"),
+        "casa": casa or "",
+    }
+
+
+def _linemate_parlays_liga(liga: str, limite: int = _LINEMATE_LIMITE) -> list:
+    """Parlays armados por Linemate para una liga (con cache de 5 min)."""
+    import requests as _requests
+
+    ahora = time.time()
+    guardado = _LINEMATE_PARLAYS_CACHE.get(liga)
+    if guardado and ahora - guardado[0] < _LINEMATE_PARLAYS_TTL:
+        return guardado[1]
+    try:
+        r = _requests.get(
+            "https://api.linemate.io/api/%s/v1/trends/parlays" % liga,
+            headers={
+                "Origin": "https://linemate.io",
+                "Referer": "https://linemate.io/",
+                "User-Agent": "Mozilla/5.0",
+            },
+            timeout=12,
+        )
+        r.raise_for_status()
+        crudo = r.json()
+    except Exception:
+        if guardado:
+            return guardado[1]
+        return []
+    parlays = []
+    for it in (crudo or [])[:limite]:
+        if not isinstance(it, dict):
+            continue
+        casa = it.get("homeTeam") or {}
+        visita = it.get("awayTeam") or {}
+        piernas = [
+            _linemate_parlay_leg(leg)
+            for leg in (it.get("legs") or [])
+            if isinstance(leg, dict)
+        ]
+        if not piernas:
+            continue
+        senales = []
+        for s in (it.get("insights") or it.get("signals") or [])[:3]:
+            if isinstance(s, dict) and s.get("description"):
+                senales.append({
+                    "texto": s.get("description") or "",
+                    "pct": s.get("annotation") or "",
+                })
+        parlays.append({
+            "id": it.get("id") or "",
+            "juego": it.get("gameId") or "",
+            "local": {"nombre": casa.get("name") or "", "codigo": casa.get("code") or ""},
+            "visitante": {"nombre": visita.get("name") or "", "codigo": visita.get("code") or ""},
+            "inicio": it.get("timestamp") or "",
+            "senales": senales,
+            "piernas": piernas,
+        })
+    if parlays:
+        _LINEMATE_PARLAYS_CACHE[liga] = (ahora, parlays)
+    return parlays
+
+
+def parlays_linemate() -> list:
+    """Parlays de Linemate listos para adjuntar a la respuesta del dashboard."""
+    salida = []
+    for liga in _LINEMATE_LIGAS:
+        parlays = _linemate_parlays_liga(liga)
+        if parlays:
+            salida.append({
+                "liga": liga,
+                "parlays": parlays,
+                "actualizado": datetime.now(timezone.utc).isoformat(),
+            })
+    return salida
+
+
 def resumen_dashboard(username: str) -> dict:
     """Bienvenida + stats del dashboard.
 
@@ -4342,6 +4458,7 @@ def resumen_dashboard(username: str) -> dict:
         "pronosticos_del_dia": pronosticos_principal,
         "pronosticos_manana": pronosticos_manana,
         "pronosticos_acertados": aciertos_visibles_lista,
+        "parlays_linemate": parlays_linemate(),
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
 
