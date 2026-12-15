@@ -6515,6 +6515,110 @@ def free_espn_stream_spurs(request: Request):
     return respuesta
 
 
+# --- Linemate (API no oficial) para /espn-gratis ---
+# api.linemate.io es la API privada que usa la web de Linemate (apuestas).
+# Se consume solo del lado servidor, con cache de 5 min para no martillarla y
+# porque puede cambiar sin aviso: si falla, el escaparate simplemente no pinta
+# la seccion.
+_LM_CACHE = {}
+_LM_CACHE_TTL = 300
+
+
+def _lm_limpiar_item(it: dict, casa_pref: str = "caesars") -> dict:
+    """Reduce un item de tendencia de Linemate a los campos que se pintan."""
+    player = it.get("player") or {}
+    team = it.get("team") or {}
+    rival = it.get("opposingTeam") or {}
+    market = it.get("market") or {}
+    lado = it.get("outcome") or ""
+    books = market.get("books") or {}
+    casa, sel = casa_pref, None
+    for nombre, datos in books.items():
+        if isinstance(datos, dict) and isinstance(datos.get(lado), dict):
+            casa, sel = nombre, datos[lado]
+            break
+    if sel is None and casa_pref in books and isinstance(books[casa_pref], dict):
+        sel = books[casa_pref].get(lado) or {}
+    actual = (sel or {}).get("current") or {}
+    odds = actual.get("odds") or {}
+    senales = []
+    for s in (it.get("signals") or [])[:3]:
+        if not isinstance(s, dict):
+            continue
+        texto = s.get("description") or ""
+        pct = s.get("annotation") or ""
+        if texto:
+            senales.append({"tipo": s.get("type") or "", "texto": texto, "pct": pct})
+    return {
+        "id": it.get("id") or "",
+        "juego": it.get("gameId") or "",
+        "jugador": player.get("fullName") or "",
+        "equipo": team.get("code") or team.get("name") or "",
+        "rival": rival.get("code") or rival.get("name") or "",
+        "mercado": market.get("name") or "",
+        "linea": actual.get("value") if actual.get("value") is not None else it.get("line"),
+        "lado": lado,
+        "cuota": odds.get("american"),
+        "cuota_decimal": odds.get("decimal"),
+        "casa": casa,
+        "inicio": it.get("timestamp") or "",
+        "senales": senales,
+    }
+
+
+@app.get("/tv-live/linemate")
+def free_espn_linemate(request: Request, liga: str = "nba"):
+    """Tendencias y cuotas de Linemate (publico, cacheado, sin login)."""
+    _rate_limit(f"tv-linemate:{_ip_del_cliente(request)}", 240, 3600)
+    liga = (liga or "nba").strip().lower()
+    if not re.fullmatch(r"[a-z0-9_-]{2,20}", liga):
+        raise HTTPException(400, "Liga no valida.")
+    ahora = time.time()
+    guardado = _LM_CACHE.get(liga)
+    if guardado and ahora - guardado[0] < _LM_CACHE_TTL:
+        return guardado[1]
+    url = (
+        "https://api.linemate.io/api/%s/v1/trends/straights/trending"
+        "?preferredProviders=caesars" % liga
+    )
+    try:
+        r = http_requests.get(
+            url,
+            headers={
+                "Origin": "https://linemate.io",
+                "Referer": "https://linemate.io/",
+                "User-Agent": "Mozilla/5.0",
+            },
+            timeout=12,
+        )
+        r.raise_for_status()
+        crudo = r.json()
+    except Exception:
+        # Si habia una copia vieja se sirve igual (mejor dato de hace un rato
+        # que nada) y si no, la seccion no se muestra en el frontend.
+        if guardado:
+            return guardado[1]
+        return {"ok": False, "liga": liga, "grupos": [], "motivo": "linemate_no_disponible"}
+    grupos = []
+    if isinstance(crudo, dict):
+        for titulo, lista in crudo.items():
+            if not isinstance(lista, list) or not lista:
+                continue
+            items = [_lm_limpiar_item(x) for x in lista[:8] if isinstance(x, dict)]
+            items = [x for x in items if x["id"]]
+            if items:
+                grupos.append({"titulo": titulo, "items": items})
+    respuesta = {
+        "ok": bool(grupos),
+        "liga": liga,
+        "actualizado": datetime.utcnow().isoformat() + "Z",
+        "grupos": grupos,
+    }
+    if grupos:
+        _LM_CACHE[liga] = (ahora, respuesta)
+    return respuesta
+
+
 def _free_espn_stats_partido():
     """(event_id, sport, liga) del partido gratis que toca ahora (o None)."""
     game = _free_espn_buscar_partido()
