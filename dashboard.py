@@ -4622,6 +4622,7 @@ def resumen_dashboard(username: str) -> dict:
             "pronosticos_acertados_por_la_ia": len(aciertos_visibles_lista),
             "aciertos_ayer": len(aciertos_de_ayer),
             "fallados_hoy": len(fallados),
+            "aciertos_hoy": len(aciertos_hoy),
             "resueltos_hoy": resueltos_hoy,
             "efectividad_hoy": efectividad_hoy,
             "por_deporte": por_deporte,
