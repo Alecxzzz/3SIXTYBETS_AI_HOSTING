@@ -4305,7 +4305,7 @@ def _lm_es_frase(texto: str) -> str:
     s = str(texto or "").strip()
     if not s:
         return s
-    s = re.sub(r"^Each leg hit in ", "Cada pata acertó en ", s, flags=re.I)
+    s = re.sub(r"^Each leg hit in ", "Cada pick acertó en ", s, flags=re.I)
     s = re.sub(r"^Hit in ", "Acertó en ", s, flags=re.I)
     s = re.sub(r"\bat least\b", "al menos", s, flags=re.I)
     s = re.sub(
@@ -4331,7 +4331,7 @@ def _lm_es_frase(texto: str) -> str:
 
 
 def _linemate_parlay_leg(leg: dict) -> dict:
-    """Reduce una pata (leg) de parlay de Linemate a campos simples."""
+    """Reduce una seleccion (leg) de parlay de Linemate a campos simples."""
     player = leg.get("player") or {}
     team = leg.get("team") or {}
     rival = leg.get("opposingTeam") or {}
@@ -4402,6 +4402,17 @@ def _linemate_parlays_liga(liga: str, limite: int = _LINEMATE_LIMITE) -> list:
         ]
         if not piernas:
             continue
+        # Cuota final = producto de las cuotas decimales de cada seleccion.
+        cuota_total = None
+        try:
+            cuotas = [float(p.get("cuota_decimal")) for p in piernas]
+            if cuotas and all(c > 1 for c in cuotas):
+                total = 1.0
+                for c in cuotas:
+                    total *= c
+                cuota_total = round(total, 2)
+        except (TypeError, ValueError):
+            cuota_total = None
         senales = []
         for s in (it.get("insights") or it.get("signals") or [])[:3]:
             if isinstance(s, dict) and s.get("description"):
@@ -4417,6 +4428,7 @@ def _linemate_parlays_liga(liga: str, limite: int = _LINEMATE_LIMITE) -> list:
             "inicio": it.get("timestamp") or "",
             "senales": senales,
             "piernas": piernas,
+            "cuota_total": cuota_total,
         })
     if parlays:
         _LINEMATE_PARLAYS_CACHE[liga] = (ahora, parlays)
