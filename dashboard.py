@@ -4251,6 +4251,85 @@ _LINEMATE_LIGAS = ("nba", "nfl")
 _LINEMATE_LIMITE = 6
 
 
+# Traduccion al espanol de mercados/señales que manda Linemate en ingles.
+_LM_MERCADOS_ES = {
+    "POINTS": "Puntos",
+    "REBOUNDS": "Rebotes",
+    "ASSISTS": "Asistencias",
+    "THREE POINTS MADE": "Triples anotados",
+    "STEALS": "Robos",
+    "BLOCKS": "Tapones",
+    "TURNOVERS": "Pérdidas",
+    "PRA": "Puntos + rebotes + asistencias",
+    "POINTS + REBOUNDS": "Puntos + rebotes",
+    "POINTS + ASSISTS": "Puntos + asistencias",
+    "REBOUNDS + ASSISTS": "Rebotes + asistencias",
+    "RECEIVING YARDS": "Yardas de recepción",
+    "RUSHING YARDS": "Yardas de carrera",
+    "PASSING YARDS": "Yardas de pase",
+    "RECEPTIONS": "Recepciones",
+    "PASSING TOUCHDOWNS": "Pases de touchdown",
+    "RUSHING TOUCHDOWNS": "TD por carrera",
+    "RECEIVING TOUCHDOWNS": "TD por recepción",
+    "ANYTIME TOUCHDOWN": "Anotar TD en cualquier momento",
+    "FIELD GOALS MADE": "Goles de campo",
+    "KICKING POINTS": "Puntos de pateo",
+    "FANTASY POINTS": "Puntos fantasy",
+    "DOUBLE DOUBLE": "Doble-doble",
+    "TRIPLE DOUBLE": "Triple-doble",
+    "FREE THROWS MADE": "Tiros libres anotados",
+    "FIELD GOALS ATTEMPTED": "Tiros de campo intentados",
+    "THREE POINTS ATTEMPTED": "Triples intentados",
+    "PASSING COMPLETIONS": "Pases completados",
+    "RUSHING ATTEMPTS": "Acarreos",
+    "RECEIVING TARGETS": "Pases dirigidos",
+}
+_LM_LADOS_ES = {
+    "over": "Más de",
+    "under": "Menos de",
+    "yes": "Sí",
+    "no": "No",
+}
+
+
+def _lm_mercado_es(nombre: str) -> str:
+    clave = re.sub(r"[_-]+", " ", str(nombre or "")).strip().upper()
+    clave = re.sub(r"\s+", " ", clave)
+    if clave in _LM_MERCADOS_ES:
+        return _LM_MERCADOS_ES[clave]
+    return clave.capitalize()
+
+
+def _lm_es_frase(texto: str) -> str:
+    """Traduce las frases de señales de Linemate (siempre en ingles)."""
+    s = str(texto or "").strip()
+    if not s:
+        return s
+    s = re.sub(r"^Each leg hit in ", "Cada pata acertó en ", s, flags=re.I)
+    s = re.sub(r"^Hit in ", "Acertó en ", s, flags=re.I)
+    s = re.sub(r"\bat least\b", "al menos", s, flags=re.I)
+    s = re.sub(
+        r"of last (\d+) games against their opponent",
+        r"de los últimos \1 juegos contra su rival", s, flags=re.I,
+    )
+    s = re.sub(
+        r"of last (\d+) home/away games",
+        r"de los últimos \1 juegos de local o visitante", s, flags=re.I,
+    )
+    s = re.sub(
+        r"of last (\d+) home games",
+        r"de los últimos \1 juegos de local", s, flags=re.I,
+    )
+    s = re.sub(
+        r"of last (\d+) away games",
+        r"de los últimos \1 juegos de visitante", s, flags=re.I,
+    )
+    s = re.sub(r"of last (\d+) games vs ", r"de los últimos \1 juegos vs ", s, flags=re.I)
+    s = re.sub(r"of last (\d+) games", r"de los últimos \1 juegos", s, flags=re.I)
+    s = re.sub(r"\bwithout\b", "sin", s, flags=re.I)
+    return s
+
+
 def _linemate_parlay_leg(leg: dict) -> dict:
     """Reduce una pata (leg) de parlay de Linemate a campos simples."""
     player = leg.get("player") or {}
@@ -4275,10 +4354,11 @@ def _linemate_parlay_leg(leg: dict) -> dict:
         "jugador": player.get("fullName") or "",
         "equipo": team.get("code") or team.get("name") or "",
         "rival": rival.get("code") or rival.get("name") or "",
-        "mercado": market.get("name") or "",
+        "mercado": _lm_mercado_es(market.get("name") or ""),
         "linea": leg.get("line") if leg.get("line") is not None else actual.get("value"),
         "linea_actual": actual.get("value"),
         "lado": lado,
+        "lado_es": _LM_LADOS_ES.get(str(lado).lower(), str(lado).capitalize()),
         "cuota": odds.get("american"),
         "cuota_decimal": odds.get("decimal"),
         "casa": casa or "",
@@ -4326,7 +4406,7 @@ def _linemate_parlays_liga(liga: str, limite: int = _LINEMATE_LIMITE) -> list:
         for s in (it.get("insights") or it.get("signals") or [])[:3]:
             if isinstance(s, dict) and s.get("description"):
                 senales.append({
-                    "texto": s.get("description") or "",
+                    "texto": _lm_es_frase(s.get("description") or ""),
                     "pct": s.get("annotation") or "",
                 })
         parlays.append({
