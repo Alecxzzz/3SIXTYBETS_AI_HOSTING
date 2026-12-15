@@ -189,6 +189,9 @@ RUTAS_PUBLICAS = {
     # criterio que /hls-proxy: rate limit por IP + hosts publicos). Sin esto el
     # reproductor DASH del escaparate recibe 401 y se queda en negro.
     "/dash-proxy",
+    # /linemate entrega cuotas y tendencias de apuestas para /espn-gratis
+    # (datos publicos de terceros, cacheados 5 min; sin datos de usuario).
+    "/linemate",
     # NOTA: /version QUEDA PUBLICO PERO SIN FEATURE FLAGS (solo commit hash).
     #       Evita exponer superficie de ataque via feature flags.
 }
@@ -6566,7 +6569,7 @@ def _lm_limpiar_item(it: dict, casa_pref: str = "caesars") -> dict:
     }
 
 
-@app.get("/tv-live/linemate")
+@app.get("/linemate")
 def free_espn_linemate(request: Request, liga: str = "nba"):
     """Tendencias y cuotas de Linemate (publico, cacheado, sin login)."""
     _rate_limit(f"tv-linemate:{_ip_del_cliente(request)}", 240, 3600)
