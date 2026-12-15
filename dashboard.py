@@ -4330,6 +4330,19 @@ def _lm_es_frase(texto: str) -> str:
     return s
 
 
+# Logo del equipo en el CDN de ESPN (NBA/NFL usan el codigo de 2-3 letras).
+_LINEMATE_LOGO = {
+    "nba": "https://a.espncdn.com/i/teamlogos/nba/500/%s.png",
+    "nfl": "https://a.espncdn.com/i/teamlogos/nfl/500/%s.png",
+}
+
+
+def _linemate_logo(liga: str, codigo) -> str:
+    tpl = _LINEMATE_LOGO.get(str(liga or "").lower())
+    code = str(codigo or "").strip().lower()
+    return (tpl % code) if (tpl and code) else ""
+
+
 def _linemate_parlay_leg(leg: dict) -> dict:
     """Reduce una seleccion (leg) de parlay de Linemate a campos simples."""
     player = leg.get("player") or {}
@@ -4423,8 +4436,16 @@ def _linemate_parlays_liga(liga: str, limite: int = _LINEMATE_LIMITE) -> list:
         parlays.append({
             "id": it.get("id") or "",
             "juego": it.get("gameId") or "",
-            "local": {"nombre": casa.get("name") or "", "codigo": casa.get("code") or ""},
-            "visitante": {"nombre": visita.get("name") or "", "codigo": visita.get("code") or ""},
+            "local": {
+                "nombre": casa.get("name") or "",
+                "codigo": casa.get("code") or "",
+                "logo": _linemate_logo(liga, casa.get("code")),
+            },
+            "visitante": {
+                "nombre": visita.get("name") or "",
+                "codigo": visita.get("code") or "",
+                "logo": _linemate_logo(liga, visita.get("code")),
+            },
             "inicio": it.get("timestamp") or "",
             "senales": senales,
             "piernas": piernas,
