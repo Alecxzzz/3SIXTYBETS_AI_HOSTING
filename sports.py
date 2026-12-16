@@ -472,9 +472,10 @@ def _fetch_scoreboard(path: str, league: str | None = None, params_extra: dict |
         if not djson:
             continue
         if data is None:
-            data = djson
-            data["events"] = []
-        for ev in djson.get("events", []):
+            # Copia superficial: no mutar djson porque es tambien la fuente
+            # de los eventos del primer dia (se borrarian al vaciar events).
+            data = {**djson, "events": []}
+        for ev in djson.get("events") or []:
             eid = str(ev.get("id") or "")
             if eid and eid in vistos:
                 continue
