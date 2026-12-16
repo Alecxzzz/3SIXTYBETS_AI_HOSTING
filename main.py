@@ -5857,6 +5857,30 @@ FREE_ESPN_STREAM_URL = "https://tinyurl.com/SaSha-48/30063/index.m3u8"  # ESPN D
 #                                       IP y la fuente responde 403)
 FREE_ESPN_EVENTOS = [
     {
+        # Copa Intercontinental FIFA: PSG vs Mamelodi Sundowns
+        # (2026-12-16 16:00Z = 17:00 CET, final en Doha).
+        # OJO: ESPN lo publica como "Mamelodi Sundowns at Paris Saint-Germain"
+        # en la liga fifa.intercontinental_cup.
+        "sport": "soccer",
+        "league": "fifa.intercontinental_cup",
+        "match": ("paris", "mamelodi"),
+        "opciones": [
+            {
+                # TUDN (Mexico): HLS directo.
+                "label": "TUDN (México)",
+                "url": "http://200.115.120.1:8000/play/ca039/index.m3u8",
+                "embed": False,
+            },
+            {
+                # BEIN SPORTS (ingles): DASH CENC ClearKey.
+                "label": "BEIN SPORTS",
+                "url": "https://otte.cache.aiv-cdn.net/bom-nitro/live/clients/dash/enc/ghwcl6hv68/out/v1/83536910d8034e9b9895a20fbe1c1687/cenc.mpd",
+                "embed": False,
+                "clearkey": "335dad778109954503dcbb21dc92015f:24bfd75d436cbf73168a2a2dccd40281",
+            },
+        ],
+    },
+    {
         # UFC Fight Night: Israel Adesanya vs Roman Kopylov
         # (2026-12-05; cartelera desde 14:50Z, estelar 18:00Z).
         # ESPN mete TODA la cartelera en un solo evento y lo titula

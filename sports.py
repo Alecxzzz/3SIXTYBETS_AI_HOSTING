@@ -74,6 +74,7 @@ SOCCER_LEAGUES = {
     "ger.super_cup": "Supercopa de Alemania",
     "conmebol.sudamericana": "Copa Sudamericana",
     "concacaf.champions": "Concacaf Champions Cup",
+    "fifa.intercontinental_cup": "Copa Intercontinental FIFA",
     "uefa.champions_qual": "Champions League (clasificacion)",
     "uefa.europa_qual": "Europa League (clasificacion)",
     "uefa.europa.conf_qual": "Conference League (clasificacion)",
