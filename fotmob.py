@@ -12,6 +12,7 @@ ULTIMOS PARTIDOS (ej: quantas veces marco el equipo 2+ goles en los ultimos
 10), en vez de fiarse de la categoria del mercado.
 """
 import json
+import re
 import threading
 import unicodedata
 import time
@@ -31,6 +32,76 @@ _lock = threading.Lock()
 TTL = 1800  # 30 min: el historico no cambia cada minuto
 
 
+BASE_WEB = "https://www.fotmob.com"
+SUGGEST_URL = "https://apigw.fotmob.com/searchapi/suggest"
+
+
+def _next_data(ruta, params=None):
+    """JSON __NEXT_DATA__ de una pagina publica de FotMob.
+
+    La API /api/data responde 403 (reto de Cloudflare) a programas, pero las
+    paginas HTML (partido, equipo, busqueda) si responden 200 y traen los
+    mismos datos dentro de __NEXT_DATA__.
+    """
+    try:
+        r = requests.get(f"{BASE_WEB}{ruta}", params=params, headers=H, timeout=25)
+        if r.status_code != 200:
+            return None
+        m = re.search(
+            r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', r.text, re.S
+        )
+        if not m:
+            return None
+        return json.loads(m.group(1))
+    except Exception:
+        return None
+
+
+def _respaldo_web(ruta, params):
+    """Mismos datos que la API pero leidos de la web publica (HTML)."""
+    params = params or {}
+    pp = {}
+    if ruta == "matchDetails":
+        mid = params.get("matchId")
+        if not mid:
+            return None
+        d = _next_data(f"/match/{mid}")
+        pp = (((d or {}).get("props") or {}).get("pageProps") or {})
+        if not pp.get("content"):
+            return None
+        return {"header": pp.get("header") or {}, "content": pp.get("content") or {}}
+    if ruta == "teams":
+        tid = params.get("id")
+        if not tid:
+            return None
+        d = _next_data(f"/teams/{tid}/fixtures")
+        pp = (((d or {}).get("props") or {}).get("pageProps") or {})
+        for valor in (pp.get("fallback") or {}).values():
+            if isinstance(valor, dict) and valor.get("fixtures"):
+                return {"fixtures": valor["fixtures"]}
+        return None
+    if ruta == "search/suggest":
+        term = params.get("term")
+        if not term:
+            return None
+        try:
+            r = requests.get(
+                SUGGEST_URL, params={"term": term, "lang": "en"}, headers=H, timeout=15
+            )
+            d = r.json()
+        except Exception:
+            return None
+        sug = []
+        for grupo in d.get("teamSuggest") or []:
+            for opt in grupo.get("options") or []:
+                payload = opt.get("payload") or {}
+                nombre = (opt.get("text") or "").split("|")[0].strip()
+                if payload.get("id") and nombre:
+                    sug.append({"type": "team", "id": payload.get("id"), "name": nombre})
+        return [{"suggestions": sug}] if sug else None
+    return None
+
+
 def _get(ruta, params=None, ttl=None):
     clave = ruta + "?" + json.dumps(params or {}, sort_keys=True)
     ahora = time.time()
@@ -41,13 +112,24 @@ def _get(ruta, params=None, ttl=None):
         hit = _cache.get(clave)
         if hit and ahora - hit[0] < vida:
             return hit[1]
+    datos = None
     try:
         r = requests.get(f"{BASE}{ruta}", params=params, headers=H, timeout=20)
         # r.json() falla con UnicodeDecodeError en algunas respuestas UTF-8
         # con caracteres de equipos, asi que se decodifica a mano desde bytes.
-        datos = json.loads(r.content.decode("utf-8", "replace"))
+        if r.status_code == 200:
+            datos = json.loads(r.content.decode("utf-8", "replace"))
     except Exception:
         datos = None
+    # 403 de Cloudflare (TURNSTILE_SILENT) o fallo: se lee de la web publica.
+    if datos is None or (
+        isinstance(datos, dict) and datos.get("code") == "TURNSTILE_SILENT"
+    ):
+        respaldo = _respaldo_web(ruta, params)
+        if respaldo is not None:
+            datos = respaldo
+        elif isinstance(datos, dict) and datos.get("code") == "TURNSTILE_SILENT":
+            datos = None
     with _lock:
         _cache[clave] = (ahora, datos)
     return datos
