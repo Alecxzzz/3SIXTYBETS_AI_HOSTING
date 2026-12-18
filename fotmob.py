@@ -876,6 +876,34 @@ def _ultimos_finalizados(tid, n=6):
     return [f for _, f in finalizados[:n]]
 
 
+_X_ROL = {"Portero": 0.04, "Defensa": 0.20, "Medio": 0.44, "Delantero": 0.70}
+
+
+def _acomoda_por_rol(elegidos):
+    """Recoloca a los elegidos del once probable por linea (rol).
+
+    Cada jugador venia con la x/y de SU ultimo partido (formaciones distintas)
+    y al mezclarlos quedaban encimados. Ahora comparten profundidad por rol y
+    se reparten a lo ancho en el orden en que ya estaban.
+    """
+    grupos = {}
+    for j in elegidos:
+        if not j.get("id"):
+            continue
+        rol = j.get("rol") if j.get("rol") in _X_ROL else None
+        if not rol:
+            # Sin rol: se ubica por su x actual en una de las cuatro lineas.
+            x = float(j.get("x") or 0)
+            rol = min(_X_ROL, key=lambda r: abs(_X_ROL[r] - x))
+        grupos.setdefault(rol, []).append(j)
+    for rol, fila in grupos.items():
+        fila.sort(key=lambda j: float(j.get("y") or 0))
+        n = len(fila)
+        for i, j in enumerate(fila):
+            j["x"] = _X_ROL[rol]
+            j["y"] = round((i + 1) / (n + 1), 4)
+
+
 def once_probable(nombre_equipo, n=6, lado="home"):
     """ONCE PROBABLE: titulares mas repetidos en los ultimos N partidos.
 
@@ -945,7 +973,8 @@ def once_probable(nombre_equipo, n=6, lado="home"):
             "posibilidad": 0,
         })
 
-    elegidos.sort(key=lambda j: (j.get("pos_id") or 99))
+    _acomoda_por_rol(elegidos)
+    elegidos.sort(key=lambda j: (j.get("x") or 0, j.get("y") or 0))
     return {
         "lado": lado,
         "equipo": nombre_equipo,
