@@ -4358,7 +4358,9 @@ _SEGMENT_CACHE_TTL = 30  # segundos
 # buffer completo de cada .ts en RAM: con varios usuarios simultaneos el
 # contenedor supera el limite de memoria, Northflank lo reinicia y TODA la TV
 # cae de golpe sin que el error apunte al proxy.
-_SEGMENT_CACHE_MAX = 400
+# Ajustable por variable de entorno (SEGMENT_CACHE_MAX). Cada .ts pesa 1-5 MB:
+# 400 entradas podian ocupar mas de 1 GB de RAM.
+_SEGMENT_CACHE_MAX = int(os.environ.get("SEGMENT_CACHE_MAX", "100"))
 _cache_warned = False  # Control para no spamear el log
 
 # Precargas en vuelo por manifiesto. hls.js vuelve a pedir el manifest cada

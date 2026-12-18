@@ -157,15 +157,27 @@ def _norm(texto):
     return re.sub(r"[^a-z0-9 ]+", " ", t).strip()
 
 
+_CACHE_MAX = 500  # tope de entradas en memoria
+
+
 def _cache_get(clave):
     dato = _CACHE.get(clave)
-    if dato and (time.time() - dato[0]) < _CACHE_TTL:
-        return dato[1]
+    if dato:
+        if (time.time() - dato[0]) < _CACHE_TTL:
+            return dato[1]
+        _CACHE.pop(clave, None)
     return None
 
 
 def _cache_put(clave, valor):
-    _CACHE[clave] = (time.time(), valor)
+    ahora = time.time()
+    if len(_CACHE) >= _CACHE_MAX:
+        for k in [k for k, v in _CACHE.items() if ahora - v[0] >= _CACHE_TTL]:
+            _CACHE.pop(k, None)
+    if len(_CACHE) >= _CACHE_MAX:
+        for k, _v in sorted(_CACHE.items(), key=lambda kv: kv[1][0])[: len(_CACHE) - _CACHE_MAX + 1]:
+            _CACHE.pop(k, None)
+    _CACHE[clave] = (ahora, valor)
     return valor
 
 

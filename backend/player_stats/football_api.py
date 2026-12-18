@@ -224,22 +224,46 @@ def _espn_get_json(path: str, timeout: int = 12):
                     _t.sleep(1.5)
     raise last_exc
 _summary_cache: dict = {}  # event_id o sched:tid -> (timestamp, data)
+_SUMMARY_CACHE_MAX = 500
+
+
+def _summary_set(clave, datos):
+    """Guarda en la cache con tope: borra vencidas (15 min) y luego las mas viejas."""
+    import time as _t
+    ahora = _t.time()
+    if len(_summary_cache) >= _SUMMARY_CACHE_MAX:
+        for k in [k for k, v in _summary_cache.items() if ahora - v[0] > 900]:
+            _summary_cache.pop(k, None)
+    if len(_summary_cache) >= _SUMMARY_CACHE_MAX:
+        for k, _v in sorted(_summary_cache.items(), key=lambda kv: kv[1][0])[: len(_summary_cache) - _SUMMARY_CACHE_MAX + 1]:
+            _summary_cache.pop(k, None)
+    _summary_cache[clave] = (ahora, datos)
+
+
+def _summary_get(clave):
+    import time as _t
+    cached = _summary_cache.get(clave)
+    if cached:
+        if _t.time() - cached[0] < 900:
+            return cached[1]
+        _summary_cache.pop(clave, None)
+    return None
 
 
 def _espn_team_recent_events(team_id, league, limit=6):
     """Últimos eventos finalizados de un equipo vía ESPN (caché 15 min)."""
     import time as _t
     cache_key = f"sched:{team_id}:{league}"
-    cached = _summary_cache.get(cache_key)
-    if cached and _t.time() - cached[0] < 900:
-        return cached[1]
+    cached = _summary_get(cache_key)
+    if cached is not None:
+        return cached
     data = _espn_get_json(f"{league}/teams/{team_id}/schedule")
     events = [
         ev for ev in (data or {}).get("events", [])
         if (ev.get("status") or {}).get("type", {}).get("state", "") == "post"
     ]
     events = events[-limit:]
-    _summary_cache[cache_key] = (_t.time(), events)
+    _summary_set(cache_key, events)
     return events
 
 
@@ -310,7 +334,7 @@ def get_player_last5_espn(player_id, league, team_ids=None, season=None) -> list
                     summary = _espn_get_json(f"{league}/summary?event={eid}")
                     if not summary:
                         continue
-                    _summary_cache[f"sum:{eid}"] = (_t.time(), summary)
+                    _summary_set(f"sum:{eid}", summary)
                 comps = ((summary.get("header") or {}).get("competitions") or [{}])[0]
                 opponent = "?"
                 for comp in comps.get("competitors", []) or []:

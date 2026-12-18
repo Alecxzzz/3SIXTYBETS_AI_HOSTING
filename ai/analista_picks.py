@@ -190,6 +190,8 @@ def equipo_id(nombre: str) -> Optional[Dict[str, Any]]:
                     break
     except Exception as e:  # noqa: BLE001 - red externa, no debe tumbar el analisis
         print(f"[analista equipo_id] {e}", flush=True)
+    if len(_EQUIPO_CACHE) >= 2000:
+        _EQUIPO_CACHE.clear()  # tope: el id de un equipo se vuelve a buscar si hace falta
     _EQUIPO_CACHE[clave] = resultado
     return resultado
 

@@ -23,6 +23,21 @@ from datetime import datetime, timedelta, timezone
 import db
 
 
+def _podar_cache(cache, ttl, maximo, ahora=None):
+    """Borra entradas vencidas y, si aun sobran, las mas antiguas.
+
+    Las caches de dashboard guardaban (ts, data) sin caducidad ni tope: con el
+    tiempo el proceso retenia JSON de Sofascore/odds de eventos viejos.
+    """
+    ahora = ahora or time.time()
+    for k in [k for k, v in cache.items() if ahora - v[0] > ttl]:
+        cache.pop(k, None)
+    if len(cache) >= maximo:
+        orden = sorted(cache.items(), key=lambda kv: kv[1][0])
+        for k, _v in orden[: len(cache) - maximo + 1]:
+            cache.pop(k, None)
+
+
 # Rango GOLDEN PICK (elite: 1-2 por dia, doble verificados)
 ODDS_GOLDEN_MIN = 1.35
 ODDS_GOLDEN_MAX = 1.40
@@ -290,6 +305,7 @@ def _odds_eventos(sport_slug: str):
         return cached[1]
     data = _odds_request("/events", {"sport": sport_slug})
     if isinstance(data, list):
+        _podar_cache(_odds_cache, _ODDS_EVENTS_TTL, 600, ahora)
         _odds_cache[f"events:{sport_slug}"] = (ahora, data)
         return data
     # Respuesta vacia/fallida: cache corto para no machacar la API
@@ -327,6 +343,7 @@ def _odds_evento(event_id):
 
     # Solo cacheamos resultados validos; los fallidos se reintentan
     if mercados is not None:
+        _podar_cache(_odds_cache, _ODDS_EVENTS_TTL, 600, ahora)
         _odds_cache[f"odds:{event_id}"] = (ahora, mercados)
     return mercados
 
@@ -355,6 +372,7 @@ def _odds_eventos_ventana(sport_slug: str, horas: int = 48):
         },
     )
     eventos = data if isinstance(data, list) else []
+    _podar_cache(_odds_cache, _ODDS_EVENTS_TTL, 600, ahora)
     _odds_cache[clave] = (ahora, eventos)
     return eventos
 
@@ -3647,6 +3665,7 @@ def _sofascore_get(path: str, params=None):
         except Exception as exc:
             _salud["sofascore_estado"] = f"error: {exc}"
     if data is not None:
+        _podar_cache(_sofascore_cache, _SOFASCORE_TTL, 600, ahora)
         _sofascore_cache[cache_key] = (ahora, data)
         _salud["sofascore_estado"] = "ok"
     return data

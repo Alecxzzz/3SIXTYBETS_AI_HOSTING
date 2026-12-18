@@ -6,6 +6,7 @@ Sin API key, sin costo. Cache en memoria con TTL para no golpear la API
 mas de lo necesario (ESPN refresca sus marcadores cada ~15s).
 """
 
+import os
 import time
 import threading
 from datetime import datetime, timedelta, timezone
@@ -289,19 +290,33 @@ STAT_TRANSLATIONS = {
 
 _cache = {}  # clave -> {"data": ..., "ts": epoch}
 _cache_lock = threading.Lock()
+# Tope de entradas y edad maxima: sin esto la cache crecia sin fin (cada
+# equipo/partido consultado dejaba su JSON de ESPN en RAM para siempre).
+_CACHE_MAX = int(os.environ.get("SPORTS_CACHE_MAX", "800"))
+_CACHE_EDAD_MAX = 6 * 3600
 
 
 def _cache_get(key, ttl=CACHE_TTL_SECONDS):
     with _cache_lock:
         entry = _cache.get(key)
-        if entry and time.time() - entry["ts"] < ttl:
-            return entry["data"]
+        if entry:
+            if time.time() - entry["ts"] < ttl:
+                return entry["data"]
+            _cache.pop(key, None)  # vencida: liberar ya, no esperar al tope
     return None
 
 
 def _cache_set(key, data):
     with _cache_lock:
-        _cache[key] = {"data": data, "ts": time.time()}
+        ahora = time.time()
+        viejas = [k for k, v in _cache.items() if ahora - v["ts"] > _CACHE_EDAD_MAX]
+        for k in viejas:
+            _cache.pop(k, None)
+        if len(_cache) >= _CACHE_MAX:
+            orden = sorted(_cache.items(), key=lambda kv: kv[1]["ts"])
+            for k, _v in orden[: len(_cache) - _CACHE_MAX + 1]:
+                _cache.pop(k, None)
+        _cache[key] = {"data": data, "ts": ahora}
 
 
 def _dias_rango() -> list:
