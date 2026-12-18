@@ -123,6 +123,55 @@ Actualizar codigo:
 cd /opt/3SIXTYBETS_AI_HOSTING && git pull && docker compose up -d --build backend
 ```
 
+## 8b. ESPN por Cloudflare WARP (obligatorio en Contabo)
+
+ESPN (Akamai) bloquea la IP de Contabo con **403**. Por eso el backend saca
+solo el trafico de ESPN por un proxy SOCKS local (Cloudflare WARP), y el resto
+sale directo. Si falta esto, los partidos cargan en 0 y no se generan picks ni
+props (`[warm] ... 0 partidos` en los logs).
+
+Instalacion en el VPS (una vez):
+
+```bash
+apt install -y curl gnupg socat
+curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | gpg --yes --dearmor -o /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg
+echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ noble main" > /etc/apt/sources.list.d/cloudflare-client.list
+apt update && apt install -y cloudflare-warp
+warp-cli --accept-tos registration new
+warp-cli --accept-tos mode proxy
+warp-cli --accept-tos proxy port 40000
+warp-cli --accept-tos connect
+ufw allow from 172.16.0.0/12 to any port 40000 proto tcp
+```
+
+Servicio que expone el proxy de WARP (escucha en `127.0.0.1`) a los
+contenedores y reconecta WARP al arrancar:
+
+```
+# /etc/systemd/system/warp-relay.service
+[Unit]
+Description=SOCKS relay para contenedores Docker hacia Cloudflare WARP
+After=network.target warp-svc.service
+Wants=warp-svc.service
+
+[Service]
+ExecStartPre=/bin/sh -c "/usr/bin/warp-cli --accept-tos connect; i=0; while [ $i -lt 25 ]; do /usr/bin/warp-cli --accept-tos status 2>/dev/null | grep -q Connected && exit 0; i=$((i+1)); sleep 1; done; exit 0"
+ExecStart=/usr/bin/socat TCP4-LISTEN:40000,bind=172.17.0.1,reuseaddr,fork TCP4:127.0.0.1:40000
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+systemctl daemon-reload && systemctl enable --now warp-relay
+```
+
+El `docker-compose.yml` ya pasa `PROXY_SALIDA=socks5h://host.docker.internal:40000`
+al backend. `proxy_salida.py` aplica el proxy solo a dominios de ESPN.
+Comprobar: `docker compose logs backend | grep warm` debe mostrar partidos > 0.
+
 ## 9. Si algo falla
 
 - `502` o el dominio no carga: revisa `docker compose logs caddy` (DNS mal
