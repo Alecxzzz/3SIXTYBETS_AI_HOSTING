@@ -918,6 +918,7 @@ def once_probable(nombre_equipo, n=6, lado="home"):
 
     apariciones = Counter()
     datos_jugador = {}
+    notas = {}
     formaciones = Counter()
     partidos = 0
 
@@ -935,6 +936,9 @@ def once_probable(nombre_equipo, n=6, lado="home"):
             clave = j.get("id") or j.get("nombre")
             apariciones[clave] += 1
             datos_jugador[clave] = j
+            # Nota real del jugador: promedio de sus ultimos partidos.
+            if isinstance(j.get("nota"), (int, float)):
+                notas.setdefault(clave, []).append(float(j["nota"]))
 
     if partidos < 1 or len(apariciones) == 0:
         return None
@@ -947,6 +951,8 @@ def once_probable(nombre_equipo, n=6, lado="home"):
         j["apariciones"] = veces
         j["de"] = partidos
         j["posibilidad"] = int(round(veces * 100 / partidos))
+        vals = notas.get(clave) or []
+        j["nota"] = round(sum(vals) / len(vals), 1) if vals else None
         elegidos.append(j)
         if len(elegidos) == 11:
             break
