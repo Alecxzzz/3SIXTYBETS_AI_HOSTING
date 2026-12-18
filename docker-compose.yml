@@ -28,6 +28,11 @@ services:
       MYSQL_PORT: "3306"
       MYSQL_SSL_DISABLED: "true"
       PORT: "8080"
+      # ESPN bloquea la IP de Contabo (403). Este proxy local en el host
+      # (Cloudflare WARP + socat, ver CONTABO_DEPLOY.md) se usa solo para ESPN.
+      PROXY_SALIDA: socks5h://host.docker.internal:40000
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       mysql:
         condition: service_healthy

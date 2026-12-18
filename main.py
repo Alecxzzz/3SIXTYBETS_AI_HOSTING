@@ -11,6 +11,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse, StreamingResponse, JSONResponse, RedirectResponse, Response, FileResponse, HTMLResponse
 from pydantic import BaseModel, Field
 
+import proxy_salida
+proxy_salida.instalar_proxy_salida()
+
 import db
 import emailer
 import estadisticas
