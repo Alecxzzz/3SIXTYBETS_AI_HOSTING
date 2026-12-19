@@ -2809,9 +2809,11 @@ def get_sport_games(sport: str, league: str | None = None) -> dict:
             stale = _cache_get_stale(cache_key, max_age=ttl * 6)
             if stale is not None:
                 return stale
+            # Solo las primeras 6 ligas prioritarias en frio: primera pintura
+            # rapida (~5 s). El resto se calienta en background.
             parcial = _sport_games_fresh(
                 sport, league, path, label, cache_key,
-                solo_ligas=set(LIGAS_PRIORITARIAS),
+                solo_ligas=set(list(LIGAS_PRIORITARIAS)[:6]),
             )
             # Calentar el conjunto completo en background (una sola vez).
             with _full_fetch_lock:
