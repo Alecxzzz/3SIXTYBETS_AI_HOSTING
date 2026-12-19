@@ -4280,9 +4280,22 @@ _LM_MERCADOS_ES = {
     "BLOCKS": "Tapones",
     "TURNOVERS": "Pérdidas",
     "PRA": "Puntos + rebotes + asistencias",
+    "POINTS + REBOUNDS + ASSISTS": "Puntos + rebotes + asistencias",
     "POINTS + REBOUNDS": "Puntos + rebotes",
     "POINTS + ASSISTS": "Puntos + asistencias",
     "REBOUNDS + ASSISTS": "Rebotes + asistencias",
+    "ASSISTS + REBOUNDS": "Asistencias + rebotes",
+    "THREE POINTERS": "Triples anotados",
+    "SPREAD": "Hándicap",
+    "SPREAD 1H": "Hándicap 1ª mitad",
+    "SPREAD 1Q": "Hándicap 1er cuarto",
+    "MONEY LINE": "Ganador",
+    "MONEY LINE 1H": "Ganador 1ª mitad",
+    "MONEY LINE 1Q": "Ganador 1er cuarto",
+    "TOTAL": "Total",
+    "TOTAL 1H": "Total 1ª mitad",
+    "TOTAL 1Q": "Total 1er cuarto",
+    "TEAM TOTAL": "Total del equipo",
     "RECEIVING YARDS": "Yardas de recepción",
     "RUSHING YARDS": "Yardas de carrera",
     "PASSING YARDS": "Yardas de pase",
@@ -4308,6 +4321,9 @@ _LM_LADOS_ES = {
     "under": "Menos de",
     "yes": "Sí",
     "no": "No",
+    "cover": "Cubre",
+    "home": "Local",
+    "away": "Visitante",
 }
 
 
@@ -4326,6 +4342,12 @@ def _lm_es_frase(texto: str) -> str:
         return s
     s = re.sub(r"^Each leg hit in ", "Cada pick acertó en ", s, flags=re.I)
     s = re.sub(r"^Hit in ", "Acertó en ", s, flags=re.I)
+    s = re.sub(
+        r"^Covered in (\d+) of (?:their|the) last (\d+) games",
+        r"Cubrió en \1 de sus últimos \3 juegos", s, flags=re.I,
+    )
+    s = re.sub(r"^Covered in ", "Cubrió en ", s, flags=re.I)
+    s = re.sub(r"of (?:their|the) last (\d+) games", r"de sus últimos \1 juegos", s, flags=re.I)
     s = re.sub(r"\bat least\b", "al menos", s, flags=re.I)
     s = re.sub(
         r"of last (\d+) games against their opponent",

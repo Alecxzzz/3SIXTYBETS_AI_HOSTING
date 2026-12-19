@@ -6577,7 +6577,7 @@ def _lm_limpiar_item(it: dict, casa_pref: str = "caesars") -> dict:
     for s in (it.get("signals") or [])[:3]:
         if not isinstance(s, dict):
             continue
-        texto = s.get("description") or ""
+        texto = dashboard._lm_es_frase(s.get("description") or "")
         pct = s.get("annotation") or ""
         if texto:
             senales.append({"tipo": s.get("type") or "", "texto": texto, "pct": pct})
@@ -6587,9 +6587,10 @@ def _lm_limpiar_item(it: dict, casa_pref: str = "caesars") -> dict:
         "jugador": player.get("fullName") or "",
         "equipo": team.get("code") or team.get("name") or "",
         "rival": rival.get("code") or rival.get("name") or "",
-        "mercado": market.get("name") or "",
+        "mercado": dashboard._lm_mercado_es(market.get("name") or ""),
         "linea": actual.get("value") if actual.get("value") is not None else it.get("line"),
         "lado": lado,
+        "lado_es": dashboard._LM_LADOS_ES.get(str(lado).lower(), str(lado).capitalize()),
         "cuota": odds.get("american"),
         "cuota_decimal": odds.get("decimal"),
         "casa": casa,
