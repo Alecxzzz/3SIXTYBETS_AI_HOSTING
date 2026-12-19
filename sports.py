@@ -2802,6 +2802,11 @@ def get_sport_games(sport: str, league: str | None = None) -> dict:
     # partidos al instante y la lista completa aparece en la siguiente
     # recarga (~1 min) sin timeout.
     if sport == "soccer" and not league:
+        # OJO: el lock del fetch parcial se libera ANTES de lanzar el fetch
+        # completo en background. Antes el hilo de fondo usaba el MISMO lock
+        # `cache_key`; si dos peticiones (usuario + calentador, o dos recargas)
+        # llegaban juntas en frio, la segunda quedaba bloqueada detras del
+        # fetch completo (~2 min) y el frontend se quedaba en "Cargando...".
         with _inflight_lock_for(cache_key):
             cached = _cache_get(cache_key, ttl=ttl)
             if cached is not None:
@@ -2815,28 +2820,30 @@ def get_sport_games(sport: str, league: str | None = None) -> dict:
                 sport, league, path, label, cache_key,
                 solo_ligas=set(list(LIGAS_PRIORITARIAS)[:6]),
             )
-            # Calentar el conjunto completo en background (una sola vez).
-            with _full_fetch_lock:
-                ya = cache_key in _full_fetch_bg
-                if not ya:
-                    _full_fetch_bg.add(cache_key)
+        # Calentar el conjunto completo en background (una sola vez) con un
+        # lock PROPIO, para que ninguna peticion de usuario espere por el.
+        full_key = f"{cache_key}:full"
+        with _full_fetch_lock:
+            ya = cache_key in _full_fetch_bg
             if not ya:
-                def _bg_full():
-                    try:
-                        with _inflight_lock_for(cache_key):
-                            cached = _cache_get(cache_key, ttl=ttl)
-                            # Solo refrescar si la cache sigue siendo parcial/vencida.
-                            _sport_games_fresh(sport, league, path, label, cache_key)
-                    except Exception as exc:
-                        print(f"[sports] full fetch bg fallo ({cache_key}): {exc}", flush=True)
-                    finally:
-                        with _full_fetch_lock:
-                            _full_fetch_bg.discard(cache_key)
-                threading.Thread(
-                    target=_bg_full, daemon=True,
-                    name=f"full-{cache_key}",
-                ).start()
-            return parcial
+                _full_fetch_bg.add(cache_key)
+        if not ya:
+            def _bg_full():
+                try:
+                    with _inflight_lock_for(full_key):
+                        # Refrescar solo si la cache sigue siendo la parcial
+                        # (vence o cambia) y no una completa reciente.
+                        _sport_games_fresh(sport, league, path, label, cache_key)
+                except Exception as exc:
+                    print(f"[sports] full fetch bg fallo ({cache_key}): {exc}", flush=True)
+                finally:
+                    with _full_fetch_lock:
+                        _full_fetch_bg.discard(cache_key)
+            threading.Thread(
+                target=_bg_full, daemon=True,
+                name=f"full-{cache_key}",
+            ).start()
+        return parcial
 
     with _inflight_lock_for(cache_key):
         # Doble chequeo: otro hilo pudo llenar el cache mientras esperabamos.
