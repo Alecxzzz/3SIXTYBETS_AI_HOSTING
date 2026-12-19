@@ -469,8 +469,13 @@ def buscar_partido(local, visita, fecha=None, ventana_h: int = 48):
                 if not h or not a or not f.get("id"):
                     continue
 
-                directo = _empareja(ol, h) and _empareja(ov, a)
-                cruzado = _empareja(ol, a) and _empareja(ov, h)
+                # _mismo_equipo tolera que una fuente abrevie el club
+                # ("New England" vs "New England Revolution"); la fecha ya
+                # filtra que sea el partido correcto.
+                hn = (f.get("home") or {}).get("name") or ""
+                an = (f.get("away") or {}).get("name") or ""
+                directo = _mismo_equipo(local, hn) and _mismo_equipo(visita, an)
+                cruzado = _mismo_equipo(local, an) and _mismo_equipo(visita, hn)
                 if not (directo or cruzado):
                     continue
 
@@ -582,16 +587,47 @@ def _ts(iso):
 
 
 def _eventos_partido(mf):
-    """Goles, asistencias y tarjetas del partido (para pintarlos en el campo)."""
+    """Goles, asistencias, tarjetas y cambios del partido.
+
+    Los cambios vienen sin `player`: los dos futbolistas van en `swap`
+    ([entra, sale]). Antes se descartaban y la banca no decia quien entro
+    por quien.
+    """
     salida = []
     for e in ((mf or {}).get("events") or {}).get("events") or []:
         jug = e.get("player") or {}
         tipo = e.get("type") or ""
-        if not tipo or not (jug.get("id") or e.get("assistPlayerId")):
+        if not tipo:
+            continue
+        minuto = e.get("timeStr") or e.get("time")
+        if tipo == "Substitution":
+            swap = e.get("swap") or []
+            entra = swap[0] if len(swap) > 0 else {}
+            sale = swap[1] if len(swap) > 1 else {}
+            if not entra.get("id") and not sale.get("id"):
+                continue
+            salida.append({
+                "tipo": "Substitution",
+                "minuto": minuto,
+                "jugador_id": entra.get("id"),
+                "jugador": _repara(entra.get("name") or ""),
+                "entra_id": entra.get("id"),
+                "entra": _repara(entra.get("name") or ""),
+                "sale_id": sale.get("id"),
+                "sale": _repara(sale.get("name") or ""),
+                "asistente_id": None,
+                "asistente": "",
+                "es_local": bool(e.get("isHome")),
+                "propio": False,
+                "tarjeta": "",
+                "marcador": None,
+            })
+            continue
+        if not (jug.get("id") or e.get("assistPlayerId")):
             continue
         salida.append({
             "tipo": tipo,                                   # Goal / Card / Substitution...
-            "minuto": e.get("timeStr") or e.get("time"),
+            "minuto": minuto,
             "jugador_id": jug.get("id"),
             "jugador": _repara(jug.get("name") or ""),
             "asistente_id": e.get("assistPlayerId"),
@@ -1160,11 +1196,22 @@ def extras_partido(match_id, local="", visita=""):
             for f in (lado or [])[:5]
         ])
 
+    stadium_raw = info.get("Stadium")
+    estadio_ciudad = ""
+    estadio_pais = ""
+    if isinstance(stadium_raw, dict):
+        estadio_ciudad = _repara(stadium_raw.get("city") or "")
+        estadio_pais = _repara(stadium_raw.get("country") or "")
+
     return {
         "arbitro": arbitro,
         "insights": insights[:6],
         "goleadores": goleadores,
         "forma": forma,
-        "estadio": _texto_info(info.get("Stadium")),
+        "estadio": _texto_info(stadium_raw),
+        "estadio_ciudad": estadio_ciudad,
+        "estadio_pais": estadio_pais,
         "publico": _texto_info(info.get("Attendance")),
+        # Cronologia del partido (goles, tarjetas y cambios) para el Resumen.
+        "eventos": _eventos_partido(mf),
     }
