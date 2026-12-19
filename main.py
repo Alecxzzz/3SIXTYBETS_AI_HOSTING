@@ -7012,17 +7012,22 @@ def api_scores_live():
         out = []
         for sport in ["soccer", "nfl", "nba", "mlb"]:
             try:
-                games = sports.get_sport_games(sport, "all") or []
-                for g in games:
+                data = sports.get_sport_games(sport) or {}
+                games = data.get("games") if isinstance(data, dict) else (data or [])
+                for g in (games or []):
                     try:
+                        if not isinstance(g, dict):
+                            continue
                         if g.get("state") in ("in", "pre") or g.get("live"):
+                            home = g.get("home") or {}
+                            away = g.get("away") or {}
                             out.append({
                                 "id": g.get("id"),
                                 "sport": sport,
-                                "home": g.get("homeTeam") or g.get("home"),
-                                "away": g.get("awayTeam") or g.get("away"),
-                                "homeScore": g.get("homeScore"),
-                                "awayScore": g.get("awayScore"),
+                                "home": home.get("name") if isinstance(home, dict) else home,
+                                "away": away.get("name") if isinstance(away, dict) else away,
+                                "homeScore": (home.get("score") if isinstance(home, dict) else None),
+                                "awayScore": (away.get("score") if isinstance(away, dict) else None),
                                 "state": g.get("state"),
                                 "clock": g.get("clock"),
                                 "league": g.get("league")
