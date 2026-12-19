@@ -292,6 +292,11 @@ _cache = {}  # clave -> {"data": ..., "ts": epoch}
 _cache_lock = threading.Lock()
 _refreshing = set()
 _refreshing_lock = threading.Lock()
+# Conjunto de cache_keys para los que ya hay un fetch COMPLETO corriendo en
+# background (evita arrancar dos a la vez cuando el cold path devuelve una
+# version parcial).
+_full_fetch_bg = set()
+_full_fetch_lock = threading.Lock()
 # Tope de entradas y edad maxima: sin esto la cache crecia sin fin (cada
 # equipo/partido consultado dejaba su JSON de ESPN en RAM para siempre).
 _CACHE_MAX = int(os.environ.get("SPORTS_CACHE_MAX", "800"))
@@ -2791,6 +2796,46 @@ def get_sport_games(sport: str, league: str | None = None) -> dict:
             ).start()
         return stale
 
+    # Cold path para futbol (todas las ligas): la carga completa tarda ~2 min
+    # y bloquea al usuario. En frio se devuelven solo las ligas prioritarias
+    # (unos segundos) y se calienta el resto en background. Asi el usuario ve
+    # partidos al instante y la lista completa aparece en la siguiente
+    # recarga (~1 min) sin timeout.
+    if sport == "soccer" and not league:
+        with _inflight_lock_for(cache_key):
+            cached = _cache_get(cache_key, ttl=ttl)
+            if cached is not None:
+                return cached
+            stale = _cache_get_stale(cache_key, max_age=ttl * 6)
+            if stale is not None:
+                return stale
+            parcial = _sport_games_fresh(
+                sport, league, path, label, cache_key,
+                solo_ligas=set(LIGAS_PRIORITARIAS),
+            )
+            # Calentar el conjunto completo en background (una sola vez).
+            with _full_fetch_lock:
+                ya = cache_key in _full_fetch_bg
+                if not ya:
+                    _full_fetch_bg.add(cache_key)
+            if not ya:
+                def _bg_full():
+                    try:
+                        with _inflight_lock_for(cache_key):
+                            cached = _cache_get(cache_key, ttl=ttl)
+                            # Solo refrescar si la cache sigue siendo parcial/vencida.
+                            _sport_games_fresh(sport, league, path, label, cache_key)
+                    except Exception as exc:
+                        print(f"[sports] full fetch bg fallo ({cache_key}): {exc}", flush=True)
+                    finally:
+                        with _full_fetch_lock:
+                            _full_fetch_bg.discard(cache_key)
+                threading.Thread(
+                    target=_bg_full, daemon=True,
+                    name=f"full-{cache_key}",
+                ).start()
+            return parcial
+
     with _inflight_lock_for(cache_key):
         # Doble chequeo: otro hilo pudo llenar el cache mientras esperabamos.
         cached = _cache_get(cache_key, ttl=ttl)
@@ -2799,7 +2844,8 @@ def get_sport_games(sport: str, league: str | None = None) -> dict:
         return _sport_games_fresh(sport, league, path, label, cache_key)
 
 
-def _sport_games_fresh(sport: str, league: str | None, path: str, label: str, cache_key: str) -> dict:
+def _sport_games_fresh(sport: str, league: str | None, path: str, label: str, cache_key: str,
+                       solo_ligas: set | None = None) -> dict:
     """Version sin cache: consulta ESPN (llamar SIEMPRE con el lock tomado)."""
     games: list = []
     error = None
@@ -2813,7 +2859,12 @@ def _sport_games_fresh(sport: str, league: str | None, path: str, label: str, ca
             error = str(exc)
     elif sport == "soccer":
         # Futbol: todas las ligas registradas (o una sola si filtran)
-        ligas = {league: SOCCER_LEAGUES[league]} if league in SOCCER_LEAGUES else SOCCER_LEAGUES
+        if league in SOCCER_LEAGUES:
+            ligas = {league: SOCCER_LEAGUES[league]}
+        elif solo_ligas:
+            ligas = {k: v for k, v in SOCCER_LEAGUES.items() if k in solo_ligas}
+        else:
+            ligas = SOCCER_LEAGUES
         from concurrent.futures import ThreadPoolExecutor
 
         def _liga(args):
