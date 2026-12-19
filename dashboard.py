@@ -4344,7 +4344,7 @@ def _lm_es_frase(texto: str) -> str:
     s = re.sub(r"^Hit in ", "Acertó en ", s, flags=re.I)
     s = re.sub(
         r"^Covered in (\d+) of (?:their|the) last (\d+) games",
-        r"Cubrió en \1 de sus últimos \3 juegos", s, flags=re.I,
+        r"Cubrió en \1 de sus últimos \2 juegos", s, flags=re.I,
     )
     s = re.sub(r"^Covered in ", "Cubrió en ", s, flags=re.I)
     s = re.sub(r"of (?:their|the) last (\d+) games", r"de sus últimos \1 juegos", s, flags=re.I)
