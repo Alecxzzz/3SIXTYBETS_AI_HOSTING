@@ -290,6 +290,8 @@ STAT_TRANSLATIONS = {
 
 _cache = {}  # clave -> {"data": ..., "ts": epoch}
 _cache_lock = threading.Lock()
+_refreshing = set()
+_refreshing_lock = threading.Lock()
 # Tope de entradas y edad maxima: sin esto la cache crecia sin fin (cada
 # equipo/partido consultado dejaba su JSON de ESPN en RAM para siempre).
 _CACHE_MAX = int(os.environ.get("SPORTS_CACHE_MAX", "800"))
@@ -302,7 +304,20 @@ def _cache_get(key, ttl=CACHE_TTL_SECONDS):
         if entry:
             if time.time() - entry["ts"] < ttl:
                 return entry["data"]
-            _cache.pop(key, None)  # vencida: liberar ya, no esperar al tope
+            # vencida: NO la borramos (sirve como stale mientras refresca)
+    return None
+
+
+def _cache_get_stale(key, max_age=1800):
+    """Devuelve el dato aunque este vencido, si no es demasiado viejo.
+
+    Sirve para responder al instante mientras se refresca en background
+    (stale-while-revalidate). None si no hay entrada o es muy antigua.
+    """
+    with _cache_lock:
+        entry = _cache.get(key)
+        if entry and (time.time() - entry["ts"]) < max_age:
+            return entry["data"]
     return None
 
 
@@ -412,7 +427,7 @@ ESPN_HOSTS = [
 _espn_host_idx = {"i": 0}  # host preferente (sticky): si el primario bloquea, se queda en el mirror
 
 
-def _espn_get(url: str, params: dict | None = None, timeout: int = 10):
+def _espn_get(url: str, params: dict | None = None, timeout: int = 8):
     """GET a ESPN con cabeceras de navegador, mirror y host preferente.
 
     Akamai bloquea IPs de datacenter con 403. Se prueba el host preferente
@@ -430,7 +445,7 @@ def _espn_get(url: str, params: dict | None = None, timeout: int = 10):
             try:
                 resp = http_requests.get(u, params=params, timeout=timeout, headers=ESPN_HEADERS)
                 if resp.status_code in (403, 429) and intento < 1:
-                    _time.sleep(1.2)
+                    _time.sleep(0.5)
                     continue
                 if resp.status_code in (403, 429):
                     break  # siguiente host
@@ -442,7 +457,7 @@ def _espn_get(url: str, params: dict | None = None, timeout: int = 10):
             except Exception as e:
                 last_exc = e
                 if intento < 1:
-                    _time.sleep(1.2)
+                    _time.sleep(0.5)
     if last_exc is None:
         last_exc = Exception("ESPN bloqueado (403/429) en todos los hosts")
     raise last_exc
@@ -2726,6 +2741,22 @@ def _inflight_lock_for(key: str) -> threading.Lock:
         return _inflight[key]
 
 
+def _refrescar_sport_games_bg(cache_key, sport, league, path, label):
+    """Refresco en background: toma el lock, regenera y libera la marca."""
+    try:
+        with _inflight_lock_for(cache_key):
+            # Si otro hilo ya lo refresco mientras esperabamos, no duplicar.
+            ttl = SOCCER_CACHE_TTL_SECONDS if sport == "soccer" else CACHE_TTL_SECONDS
+            if _cache_get(cache_key, ttl=ttl) is not None:
+                return
+            _sport_games_fresh(sport, league, path, label, cache_key)
+    except Exception as exc:
+        print(f"[sports] refresco bg fallo ({cache_key}): {exc}", flush=True)
+    finally:
+        with _refreshing_lock:
+            _refreshing.discard(cache_key)
+
+
 def get_sport_games(sport: str, league: str | None = None) -> dict:
     """Partidos de un deporte: en vivo, proximos y finalizados (cache 60s).
 
@@ -2738,13 +2769,31 @@ def get_sport_games(sport: str, league: str | None = None) -> dict:
 
     path, label = SPORTS[sport]
     cache_key = f"sport_games:{sport}:{league or ''}"
-    cached = _cache_get(cache_key)
+    ttl = SOCCER_CACHE_TTL_SECONDS if sport == "soccer" else CACHE_TTL_SECONDS
+    cached = _cache_get(cache_key, ttl=ttl)
     if cached is not None:
         return cached
 
+    # Stale-while-revalidate: si hay un dato vencido, se devuelve al instante
+    # y se refresca en background para no bloquear al usuario.
+    stale = _cache_get_stale(cache_key, max_age=ttl * 6)
+    if stale is not None:
+        with _refreshing_lock:
+            ya = cache_key in _refreshing
+            if not ya:
+                _refreshing.add(cache_key)
+        if not ya:
+            threading.Thread(
+                target=_refrescar_sport_games_bg,
+                args=(cache_key, sport, league, path, label),
+                daemon=True,
+                name=f"refresh-{cache_key}",
+            ).start()
+        return stale
+
     with _inflight_lock_for(cache_key):
         # Doble chequeo: otro hilo pudo llenar el cache mientras esperabamos.
-        cached = _cache_get(cache_key)
+        cached = _cache_get(cache_key, ttl=ttl)
         if cached is not None:
             return cached
         return _sport_games_fresh(sport, league, path, label, cache_key)
@@ -2783,7 +2832,7 @@ def _sport_games_fresh(sport: str, league: str | None, path: str, label: str, ca
         # rafaga (403/429), esa liga falla completa pero no tira las demas.
         fallidas: list = []
         errores: list = []
-        with ThreadPoolExecutor(max_workers=6) as ex:
+        with ThreadPoolExecutor(max_workers=12) as ex:
             for args, (resultado, err) in zip(list(ligas.items()), ex.map(_liga, ligas.items())):
                 if err:
                     fallidas.append(args)
