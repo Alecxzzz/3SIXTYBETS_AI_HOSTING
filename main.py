@@ -5896,7 +5896,6 @@ FREE_ESPN_EVENTOS = [
                 "label": "Señal Principal",
                 "url": "http://138.59.177.78:9999/play/a004/index.m3u8",
                 "embed": False,
-                "transcode": True,
             },
         ],    },
     {
