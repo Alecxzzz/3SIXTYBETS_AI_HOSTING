@@ -5862,6 +5862,22 @@ FREE_ESPN_STREAM_URL = "https://tinyurl.com/SaSha-48/30063/index.m3u8"  # ESPN D
 #                                       IP y la fuente responde 403)
 FREE_ESPN_EVENTOS = [
     {
+        # Premier League: Arsenal vs Manchester United
+        # (2026-12-20 16:30Z). ESPN lo publica como "Manchester United at Arsenal".
+        # Señal directa (CORS *): el navegador la pide desde la IP del usuario.
+        "sport": "soccer",
+        "league": "eng.1",
+        "match": ("arsenal", "manchester united"),
+        "opciones": [
+            {
+                "label": "STREAM 1",
+                "url": "https://edge3.candyshop.st/live3/H87/index.m3u8?st=Attm7nikK38GX6WfKyBmOg&e=1797794158",
+                "embed": False,
+                "directo": True,
+            },
+        ],
+    },
+    {
         # Copa Intercontinental FIFA: PSG vs Mamelodi Sundowns
         # (2026-12-16 16:00Z = 17:00 CET, final en Doha).
         # OJO: ESPN lo publica como "Mamelodi Sundowns at Paris Saint-Germain"
