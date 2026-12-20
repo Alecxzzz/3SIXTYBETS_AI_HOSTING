@@ -5869,6 +5869,11 @@ FREE_ESPN_EVENTOS = [
         "league": "esp.1",
         "opciones": [
             {
+                "label": "BIGBOSS HLS",
+                "url": "https://bigboss.bemtv.cn/STREAM/732/playlist.m3u8",
+                "embed": False,
+            },
+            {
                 "label": "D SPORTS ES",
                 "url": "https://otte.cache.aiv-cdn.net/iad-nitro/live/clients/dash/enc/z5oyxzsxdk/out/v1/7695a0f64a0e424b973d5b09a2a3eb91/cenc.mpd",
                 "embed": False,
