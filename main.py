@@ -6460,9 +6460,23 @@ def _free_espn_respuesta(game):
             "linescores": _free_espn_cuartos((base or {}).get("linescores")),
         })
 
-    estado_partido = str(detail.get("state") or game.get("state") or "").lower()
+        estado_partido = str(detail.get("state") or game.get("state") or "").lower()
     iniciado = estado_partido in ("in", "post")
     boxscore = (detail.get("players_box") or []) if iniciado else []
+
+    # Goleadores del partido (extraidos de los keyEvents de ESPN).
+    goleadores = []
+    if iniciado:
+        for ev in (detail.get("key_events") or detail.get("keyEvents") or []):
+            tipo = str((ev.get("type") or {}).get("text") or ev.get("type") or "").lower()
+            if "goal" not in tipo and "penalty" not in tipo and "score" not in tipo:
+                continue
+            goleadores.append({
+                "minuto": ev.get("clock", {}).get("displayValue") or "",
+                "jugador": (ev.get("participants") or [{}])[0].get("athlete", {}).get("displayName") or "",
+                "equipo": (ev.get("team") or {}).get("displayName") or "",
+                "lado": (ev.get("team") or {}).get("homeAway") or "",
+            })
 
     mma = {}
     if (game.get("_sport") or FREE_ESPN_SPORT) == "mma":
@@ -6489,8 +6503,9 @@ def _free_espn_respuesta(game):
         "event_id": str(game.get("id")),
         "sport": game.get("_sport") or FREE_ESPN_SPORT,
         "league_code": game.get("_liga"),
-        "teams": teams,
-        "mma": mma,
+                "teams": teams,
+        "goleadores": goleadores,
+        "mma": mma,
         "boxeo": game.get("_boxeo"),
         "boxscore": boxscore,
         "suscripcion": {
