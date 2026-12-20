@@ -5968,19 +5968,6 @@ FREE_ESPN_EVENTOS = [
         ],
     },
     {
-        # NBA: San Antonio Spurs vs Boston Celtics (partido secundario que se
-        # muestra debajo de la pelea de boxeo). Señal de gooz 62367.
-        "sport": "nba",
-        "match": ("spurs", "celtics"),
-        "opciones": [
-            {
-                "label": "STREAM 1",
-                "url": "https://chatgpt.hereisman.net/playlist/62367/load-playlist",
-                "embed": False,
-            },
-        ],
-    },
-    {
         # LaLiga: Real Madrid vs Alavés (2026-11-28 20:00Z, en juego).
         # OJO: ESPN lo publica como "Real Madrid vs Alavés" (Madrid local).
         "match": ("real madrid", "alaves"),
