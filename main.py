@@ -5897,23 +5897,6 @@ FREE_ESPN_EVENTOS = [
                 "url": "http://138.59.177.78:9999/play/a004/index.m3u8",
                 "embed": False,
             },
-            {
-                "label": "Disney+ FTLly",
-                "url": "https://3.ftlly.com/disney61/mono.m3u8?token=9edc8268d23d95c870f874ce6575fa6bf0e13afd-87-1797823356-1797805356",
-                "embed": False,
-            },
-            {
-                "label": "D SPORTS ES",
-                "url": "https://otte.cache.aiv-cdn.net/iad-nitro/live/clients/dash/enc/z5oyxzsxdk/out/v1/7695a0f64a0e424b973d5b09a2a3eb91/cenc.mpd",
-                "embed": False,
-                "clearkey": "f836853d8eac19446ed9535f5fc568b1:b3bc5ef00602b29abac7e482d3d9fbf3",
-            },
-            {
-                "label": "beIN SPORTS",
-                "url": "https://otte.cache.aiv-cdn.net/bom-nitro/live/clients/dash/enc/8m8cd46i1t/out/v1/83985c68e4174e90a58a1f2c024be4c9/cenc.mpd",
-                "embed": False,
-                "clearkey": "0b42be2664d7e811d04f3e504e0924c5:ae24090123b8c72ac5404dc152847cb8",
-            },
         ],    },
     {
         # Premier League: Arsenal vs Manchester United
