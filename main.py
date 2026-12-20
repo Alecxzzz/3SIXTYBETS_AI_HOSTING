@@ -5894,9 +5894,15 @@ FREE_ESPN_EVENTOS = [
         "fotos": ["https://upload.wikimedia.org/wikipedia/commons/7/70/Carlos_Tevez_with_Argentina_at_the_Boleyn_Ground_in_November_2014.jpg", "https://upload.wikimedia.org/wikipedia/commons/7/70/Carlos_Tevez_with_Argentina_at_the_Boleyn_Ground_in_November_2014.jpg"],        "nombre": "Adiós Apache - Carlos Tevez",                "opciones": [
             {
                 "label": "Señal Principal",
+                "url": "https://tvf90.com/online/canal.php?stream=espn2mx",
+                "embed": False,
+            },
+            {
+                "label": "Señal Principal (backup)",
                 "url": "http://138.59.177.78:9999/play/a004/index.m3u8",
                 "embed": False,
             },
+        ],
         ],    },
     {
         # Premier League: Arsenal vs Manchester United
