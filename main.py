@@ -5862,6 +5862,27 @@ FREE_ESPN_STREAM_URL = "https://tinyurl.com/SaSha-48/30063/index.m3u8"  # ESPN D
 #                                       IP y la fuente responde 403)
 FREE_ESPN_EVENTOS = [
     {
+        # LaLiga: Deportivo vs Real Madrid (2026-12-20 20:00Z).
+        # OJO: ESPN lo publica como "Real Madrid at Deportivo" (Deportivo local).
+        # Las dos señales son DASH CENC ClearKey (AIV / MediaPackage).
+        "match": ("real madrid", "deportivo"),
+        "league": "esp.1",
+        "opciones": [
+            {
+                "label": "beIN SPORTS",
+                "url": "https://otte.cache.aiv-cdn.net/bom-nitro/live/clients/dash/enc/8m8cd46i1t/out/v1/83985c68e4174e90a58a1f2c024be4c9/cenc.mpd",
+                "embed": False,
+                "clearkey": "0b42be2664d7e811d04f3e504e0924c5:ae24090123b8c72ac5404dc152847cb8",
+            },
+            {
+                "label": "D SPORTS ES",
+                "url": "https://otte.cache.aiv-cdn.net/iad-nitro/live/clients/dash/enc/z5oyxzsxdk/out/v1/7695a0f64a0e424b973d5b09a2a3eb91/cenc.mpd",
+                "embed": False,
+                "clearkey": "f836853d8eac19446ed9535f5fc568b1:b3bc5ef00602b29abac7e482d3d9fbf3",
+            },
+        ],
+    },
+    {
         # Premier League: Arsenal vs Manchester United
         # (2026-12-20 16:30Z). ESPN lo publica como "Manchester United at Arsenal".
         # Señal directa (CORS *): el navegador la pide desde la IP del usuario.
